@@ -11,7 +11,7 @@ import { versionKey } from './version-key';
  * The migration paths (relative to `dir`, with `/`) in the order of application — exactly
  * those that the layout tool applies forward. The rules follow the behaviour of the
  * tools themselves (the answers are recorded in `src/testing/layout-oracle/answers.json`,
- * the versions are there too): drizzle-orm — the journal; Flyway — the tree, `V` case-sensitive,
+ * the versions are there too): drizzle-orm — the journal (0.x) or the directory names by localeCompare (1.0); Flyway — the tree, `V` case-sensitive,
  * the `.sql` suffix in any case, versions as numbers, `R__` last
  * by description; golang-migrate — the top level, `<number>_<name>.up.<any
  * extension>`; dbmate — the top level, `<digits>….sql`, by the file name.
@@ -73,10 +73,13 @@ export function orderedMigrations(dir: string, layout: MigrationLayout, files: M
     case MIGRATION_LAYOUT.drizzle: {
       const journalPath = join(dir, 'meta', '_journal.json');
       if (!existsSync(journalPath)) {
-        // drizzle-kit without a journal: a directory per migration, the order is by the time in the name.
+        // drizzle-kit 1.0 without a journal: a directory per migration. drizzle-orm 1.0 orders them by
+        // the directory name with localeCompare (its readMigrationFiles), not by code units: with
+        // the same 14-digit time `…_a` goes before `…_B`, which a plain sort() would reverse.
         const folders = files.visible.filter((path) => /^[^/]+\/migration\.sql$/.test(path));
         strays(folders, null, null);
-        return [...folders].sort();
+        const folderOf = (path: string): string => path.slice(0, path.indexOf('/'));
+        return [...folders].sort((a, b) => folderOf(a).localeCompare(folderOf(b)));
       }
       const raw = readFileSync(journalPath, 'utf8');
       // A BOM at the start: drizzle-orm parses the journal with JSON.parse without removing it and

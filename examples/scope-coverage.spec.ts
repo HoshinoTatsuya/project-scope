@@ -13,5 +13,5 @@ scopeCoverageGate({
   migrations: join(__dirname, '../drizzle'), // the migrations directory
   migrationLayout: MIGRATION_LAYOUT.drizzle, // drizzle | flyway | golang-migrate | dbmate
   minSchemaTables: 1, // the selection must not degenerate: "0 violations" over 0 tables means nothing
-  casing: 'snake_case', // the same `casing` as drizzle(pool, { casing })
+  casing: 'snake_case', // drizzle-orm 0.45: the database casing of drizzle({ client, casing }); not on 1.0
 });

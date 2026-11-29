@@ -70,12 +70,18 @@ describePooler(
     });
 
     it('neighbours on one server connection: each scope sees only its own, a query without context sees nothing', async () => {
-      const first = drizzle(pooled());
+      const first = drizzle({ client: pooled() });
       const second = pooled();
       const seen = [
         await withScope(first, scope, PROJECT.a, (_tx, client) => read(client), OPTIONS),
         await read(second),
-        await withScope(drizzle(second), scope, PROJECT.b, (_tx, client) => read(client), OPTIONS),
+        await withScope(
+          drizzle({ client: second }),
+          scope,
+          PROJECT.b,
+          (_tx, client) => read(client),
+          OPTIONS,
+        ),
         await read(second),
       ];
       expect(new Set(seen.map((entry) => entry.pid)).size).toBe(1);
@@ -83,7 +89,7 @@ describePooler(
     });
 
     it('set_config(…, false) in the work: as a parameter and as a literal — a pg-runtime refusal before sending; bypassing the filter (EXECUTE in DO) — the neighbour on the server connection does not see the context', async () => {
-      const worker = drizzle(pooled());
+      const worker = drizzle({ client: pooled() });
       const neighbour = pooled();
       for (const [text, values] of [
         ['SELECT set_config($1, $2, $3)', ['app.project_id', PROJECT.a, false]],
@@ -113,7 +119,7 @@ describePooler(
 
     it('a session reason from a cross-scope access work (set_config bypassing the filter) does not go to the neighbour on the server connection', async () => {
       const reason = 'nightly cleanup of outdated rows of all projects';
-      const worker = drizzle(pooled('maintenance'));
+      const worker = drizzle({ client: pooled('maintenance') });
       const neighbour = pooled('maintenance');
       // A session value equal to the reason: the check at the end of the work does not tell it apart — only the reset removes it.
       await withCrossScope(
@@ -135,7 +141,7 @@ describePooler(
     });
 
     it('a temporary table: ON COMMIT DROP does not live until the neighbour; without it — a pg-runtime refusal: by text before sending, bypassing the filter — by the state check', async () => {
-      const worker = drizzle(pooled());
+      const worker = drizzle({ client: pooled() });
       const neighbour = pooled();
       const visible = async (): Promise<string | null> =>
         (

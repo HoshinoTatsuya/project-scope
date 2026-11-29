@@ -5,6 +5,120 @@
 
 [Russian version](README.ru.md) · [Changelog](CHANGELOG.md)
 
+One query that forgets `WHERE tenant_id = …` returns other tenants' rows, and the row-level security you would
+put behind it has quiet holes when written by hand; this package generates the policies, sets the tenant for one
+transaction only, and checks the database for those holes at startup.
+
+```sh
+pnpm add @hoshinotatsuya/project-scope @hoshinotatsuya/pg-runtime drizzle-orm pg
+```
+
+<!-- example: examples/first-screen.ts -->
+```ts
+import { defineProjectScope, scopePolicySql, withScope } from '@hoshinotatsuya/project-scope';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { pgTable, uuid } from 'drizzle-orm/pg-core';
+import type { Pool } from 'pg';
+
+const tenants = defineProjectScope({
+  setting: 'app.tenant_id', column: 'tenant_id', columnType: 'uuid', tables: ['invoices'],
+});
+const invoices = pgTable('invoices', { id: uuid('id').primaryKey(), tenantId: uuid('tenant_id').notNull() });
+
+// In a migration: ENABLE + FORCE RLS, a policy that sees zero rows without a context, REVOKE TRUNCATE.
+export const migrationSql = scopePolicySql(tenants);
+// The query forgot `WHERE tenant_id = …` and still returns only this tenant's invoices.
+export const listInvoices = (pool: Pool, tenantId: string) =>
+  withScope(drizzle({ client: pool }), tenants, tenantId, (tx) => tx.select().from(invoices));
+```
+
+Call `assertScopeReady(pool, tenants)` at startup: it refuses to start on any of the
+[pitfalls below](#rls-pitfalls-checked-at-startup).
+
+## Why not X?
+
+| Instead of project-scope | What it does better | What it leaves to you |
+|---|---|---|
+| a `WHERE tenant_id = …` in every query | no roles, policies or database features; the planner sees the filter; works on any database and behind any pooler | one query, report or script that misses it reads or changes other tenants' rows, and nothing in the database stops it. This package keeps your `WHERE` and adds the database check behind it |
+| hand-written policies ([`CREATE POLICY`](https://www.postgresql.org/docs/current/ddl-rowsecurity.html)) | no dependency; any policy shape, including per-user policies | the [pitfalls below](#rls-pitfalls-checked-at-startup): the table owner and superusers bypass the policies, a policy written to tolerate a missing context returns every row, a session `SET` outlives the transaction, views and foreign keys go around RLS. Postgres does not re-check any of it for you |
+| [Supabase-style RLS](https://supabase.com/docs/guides/database/postgres/row-level-security) with `auth.uid()` | the policy knows the user, not only the tenant, so it is authorization as well; built for clients that query the database directly with the user's JWT | from your own backend something has to set the JWT claims for each transaction (the [drizzle RLS docs](https://orm.drizzle.team/docs/rls) show a wrapper that calls `set_config(…, true)` for it); `auth.uid()` is `null` for a JWT without `sub`; the secret key's `service_role` has `bypassrls`; views bypass RLS unless `security_invoker = true` (all four from the Supabase page). This package is for server code on node-postgres and does not know users: authorization stays yours |
+| drizzle's own RLS support (`pgPolicy`, `.enableRLS()`; [docs](https://orm.drizzle.team/docs/rls)) | the policies live next to the table and drizzle-kit generates them | `FORCE ROW LEVEL SECURITY` and `REVOKE TRUNCATE` (the drizzle RLS page does not mention FORCE; the migration gate flags the drizzle-kit form without it, [`migration-scope-violations.spec.ts`](src/gate/migration-scope-violations.spec.ts)), and setting the context. `scopePgPolicies(scope)` gives you the same policies as drizzle objects |
+
+## RLS pitfalls checked at startup
+
+Each pitfall is reproduced against a real Postgres by the linked spec, under an application role without
+superuser rights that owns the tables (the strictest layout).
+
+1. **The table owner bypasses its own policies.** `ENABLE ROW LEVEL SECURITY` alone does not apply to the owner:
+   "Table owners normally bypass row security as well" ([Postgres docs](https://www.postgresql.org/docs/current/ddl-rowsecurity.html)),
+   and the role that ran the migrations usually is the owner. `scopePolicySql` adds `FORCE ROW LEVEL SECURITY`;
+   `assertScopeReady` reports `owner-without-force` to the owner and `rls-not-forced` to a role with `GRANT`
+   ([`assert-scope-ready.db.spec.ts`](src/ready/assert-scope-ready.db.spec.ts), "without FORCE: …").
+2. **Tests under a superuser are green for the wrong reason.** A superuser (and any `BYPASSRLS` role) sees every
+   row whatever the policies say, so an isolation suite run as `postgres` proves nothing. The spec shows the
+   superuser reading all three rows without a context while the application role reads none, and
+   `assertScopeReady` refusing with `superuser` and `bypass-rls` ("under a superuser the isolation is not
+   checked: …" in the same file).
+3. **A policy that returns everything without a context.** `current_setting('app.tenant_id', true)` is `NULL` in a
+   fresh session and `''` once a transaction in the session has set it
+   ([`isolation.db.spec.ts`](src/context/isolation.db.spec.ts), "an empty text scope does not match …"). A policy
+   written to tolerate that, such as `USING (current_setting('app.tenant_id', true) IS NULL OR tenant_id = …)`,
+   hands out every row to a query without a context. The generated policy compares with
+   `NULLIF(current_setting(…, true), '')`, so without a context a query reads zero rows and every write is refused
+   (`42501`; "without context — zero rows and a write refusal" in `isolation.db.spec.ts`), and `assertScopeReady`
+   answers `policy-mismatch` for the tolerant form and five other near misses ("the wrong policy: …" in
+   `assert-scope-ready.db.spec.ts`).
+4. **A session `SET` leaks the tenant to the next user of the connection.** `SET app.tenant_id = …` without
+   `LOCAL` stays on the pooled connection, and behind PgBouncer in transaction mode it reaches another client's
+   transaction. `withScope` sets the value with `set_config(…, true)` for the transaction only; a session-level
+   value found at startup is `context-outside-transaction` ("a scope context outside a transaction …" in
+   `assert-scope-ready.db.spec.ts`), and under a real PgBouncer a session `set_config` inside the work is refused
+   before it is sent ([`pgbouncer.pooler.spec.ts`](src/context/pgbouncer.pooler.spec.ts), `pnpm test:pgbouncer`).
+5. **Views and foreign keys go around RLS.** A view runs with its owner's rights unless `security_invoker = true`
+   (PostgreSQL 15+), and "Referential integrity checks, such as unique or primary key constraints and foreign key
+   references, always bypass row security" ([Postgres docs](https://www.postgresql.org/docs/current/ddl-rowsecurity.html)).
+   `assertScopeReady` reports `view-not-invoker` (a chain of views is judged as a whole), `materialized-view`, and
+   `foreign-key-across-scopes` for a foreign key between scope tables without the scope column pair
+   ([`catalog.db.spec.ts`](src/ready/catalog.db.spec.ts)).
+
+The full list of startup checks is the [`assertScopeReady`](#assertscopereadypool-scope--timeoutms-canonicalfrom---promisevoid)
+table below; the [coverage gate](#gate-entries-gate-and-gatejest) finds the same mistakes in the schema and the
+migrations before they reach a database.
+
+## What it does
+
+- Generates the migration SQL for each scope table: ENABLE + FORCE RLS, a policy with `USING` and `WITH CHECK`,
+  an optional maintenance-role policy, `REVOKE TRUNCATE` ([`scopePolicySql`](#scopepolicysqlscope--tables---string),
+  [`scopePgPolicies`](#scopepgpoliciesscope-entry-drizzle--pgpolicy) for drizzle-kit).
+- Runs your drizzle work with the tenant set for that transaction only, refuses conflicting nested scopes and a
+  context changed inside the work ([`withScope`](#withscopedb-scope-scopeid-work-options--promiset)).
+- Lets maintenance jobs see all tenants only under a dedicated role and with a written reason
+  ([`withCrossScope`](#withcrossscopedb-scope--reason--work-options--promiset)).
+- Checks the catalog at startup and refuses with every problem it finds, never "ready" when it could not tell
+  ([`assertScopeReady`](#assertscopereadypool-scope--timeoutms-canonicalfrom---promisevoid)).
+- Checks the drizzle schema and every migration in CI: each table with the scope column is listed and protected
+  from the migration that created it ([Gate](#gate-entries-gate-and-gatejest)).
+- Reads drizzle-kit, Flyway, golang-migrate and dbmate migration folders in the order those tools apply them
+  ([`readMigrationFiles`](#gate-entries-gate-and-gatejest)).
+- Works on drizzle-orm 0.45 and 1.0, PostgreSQL 15–18, behind PgBouncer in transaction mode
+  ([Requirements](#requirements-drizzle-orm-045-and-10)).
+
+## Contents
+
+- [Overview](#overview) · [Install](#install) · [Quick start](#quick-start)
+- [API](#api): [`defineProjectScope`](#defineprojectscopeoptions--projectscope),
+  [`scopePolicySql`](#scopepolicysqlscope--tables---string), [`scopePgPolicies`](#scopepgpoliciesscope-entry-drizzle--pgpolicy),
+  [`withScope`](#withscopedb-scope-scopeid-work-options--promiset),
+  [`withCrossScope`](#withcrossscopedb-scope--reason--work-options--promiset),
+  [`assertScopeReady`](#assertscopereadypool-scope--timeoutms-canonicalfrom---promisevoid),
+  [gate](#gate-entries-gate-and-gatejest), [errors](#errors)
+- [Guarantees and limits](#guarantees-and-limits) · [Failure behavior](#failure-behavior) ·
+  [Adopting existing tables](#adopting-existing-tables)
+- [Requirements: drizzle-orm 0.45 and 1.0](#requirements-drizzle-orm-045-and-10) · [Compatibility](#compatibility) ·
+  [Testing and development](#testing-and-development)
+
+## Overview
+
 Data isolation by scope — project, tenant, organization (the column and setting names are yours) — on
 PostgreSQL row-level security, as a **second line of defence** behind `WHERE project_id = …` in your code.
 One forgotten filter stops being a leak of other tenants' rows: a query sees and writes only the rows of the
@@ -35,8 +149,8 @@ pnpm add -D @types/pg   # optional, for TypeScript
 
 | Peer | Range | Why |
 |---|---|---|
-| `@hoshinotatsuya/pg-runtime` | `^0.7.1 \|\| ^0.8.0 \|\| ^0.9.0` | transactions, session reset, pooler guard — **one copy per process** (nesting is detected through it) |
-| `drizzle-orm` | `>=0.45.2 <0.46` | the database handle (`drizzle(pool)`), `scopePgPolicies`, the schema gate |
+| `@hoshinotatsuya/pg-runtime` | `^0.7.1 \|\| ^0.8.0 \|\| ^0.9.0 \|\| ^0.10.0` (0.10.0 for drizzle-orm 1.0) | transactions, session reset, pooler guard — **one copy per process** (nesting is detected through it) |
+| `drizzle-orm` | `>=0.45.2 <0.46 \|\| >=1.0.0-rc.6 <2` ([both lines](#requirements-drizzle-orm-045-and-10)) | the database handle (`drizzle({ client: pool })`), `scopePgPolicies`, the schema gate |
 | `pg` | `^8.18.0` | driver |
 | `@jest/globals` | `>=29` (optional) | only for the `/gate/jest` entry |
 | `@types/pg` | `>=8.15.0` (optional) | types |
@@ -109,7 +223,7 @@ export const startup = async (pool: Pool): Promise<void> => {
 // 4. Requests: the scope id lives only for one transaction (SET LOCAL). Check that the user may access the
 // project BEFORE this call — RLS separates scopes, it does not know who is asking.
 export const listDocuments = (pool: Pool, projectId: string) =>
-  withScope(drizzle(pool), projectScope, projectId, (tx) =>
+  withScope(drizzle({ client: pool }), projectScope, projectId, (tx) =>
     // The WHERE stays: the policy catches the place where it was forgotten.
     tx.select().from(documents).where(eq(documents.projectId, projectId)),
   );
@@ -117,7 +231,7 @@ export const listDocuments = (pool: Pool, projectId: string) =>
 // 5. Maintenance across all scopes: only through a pool opened under the maintenance role, with a reason.
 export const purgeOldDocuments = (maintenancePool: Pool, before: Date) =>
   withCrossScope(
-    drizzle(maintenancePool),
+    drizzle({ client: maintenancePool }),
     projectScope,
     { reason: 'retention: delete documents older than 90 days' }, // 10-1000 visible characters
     (tx) => tx.delete(documents).where(lt(documents.createdAt, before)),
@@ -200,7 +314,7 @@ scopeCoverageGate({
   migrations: join(__dirname, '../drizzle'), // the migrations directory
   migrationLayout: MIGRATION_LAYOUT.drizzle, // drizzle | flyway | golang-migrate | dbmate
   minSchemaTables: 1, // the selection must not degenerate: "0 violations" over 0 tables means nothing
-  casing: 'snake_case', // the same `casing` as drizzle(pool, { casing })
+  casing: 'snake_case', // drizzle-orm 0.45: the database casing of drizzle({ client, casing }); not on 1.0
 });
 ```
 
@@ -300,7 +414,8 @@ transaction on a temporary table (needs `TEMP` on the database); a hot standby c
   { adoptedLater?, notScoped? })`, `readMigrationFiles(dir, layout?)`, `MIGRATION_LAYOUT`.
 
 Options of the coverage: `scope`, `schema` (drizzle module exports), `migrations` (a directory or
-`MigrationFile[]` in apply order), `migrationLayout` (`drizzle` — by `meta/_journal.json`, `flyway`,
+`MigrationFile[]` in apply order), `migrationLayout` (`drizzle` — by `meta/_journal.json` (drizzle-kit 0.x) or a
+folder per migration `<time>_<name>/migration.sql` ordered as drizzle-orm 1.0 orders them, `flyway`,
 `golang-migrate`, `dbmate`; ordering rules were verified against the real tools), `minSchemaTables`,
 `minMigrations`, `casing`, `notScoped: { name: reason }`, `adoptedLater: { table: reason }` (reasons ≥ 20 visible
 characters).
@@ -384,27 +499,48 @@ Order matters: a policy without a context returns zero rows, so the code must se
 
 Rollback: `ALTER TABLE … DISABLE ROW LEVEL SECURITY` (code with `withScope` keeps working).
 
+## Requirements: drizzle-orm 0.45 and 1.0
+
+| | drizzle-orm 0.45 (`>=0.45.2 <0.46`) | drizzle-orm 1.0 (`>=1.0.0-rc.6 <2`) |
+|---|---|---|
+| `@hoshinotatsuya/pg-runtime` | 0.7.1 or later | 0.10.0 or later (its first release with drizzle-orm 1.0 in the peer range) |
+| building the database | `drizzle({ client: pool })` (also `drizzle(pool)`) | `drizzle({ client: pool })` only: `drizzle(pool)` reads the pool as a config object and builds a new pool from default settings, so `withScope` would run on a pool you did not configure (tested in `@hoshinotatsuya/pg-runtime`) |
+| a column without an explicit name (`tenantId: uuid()`) | named by the database option `casing` (`drizzle({ client, casing })`); pass the same `casing` to the gate ([`schema-scope-violations.drizzle-045.spec.ts`](src/gate/schema-scope-violations.drizzle-045.spec.ts)) | named by the table definition (`snakeCase.table(...)`); the gate reads that name, and a `casing` option is a refusal, since 1.0 has no database casing ([`schema-scope-violations.drizzle-1.spec.ts`](test-deps/drizzle-1/specs/schema-scope-violations.drizzle-1.spec.ts)) |
+| drizzle-kit migrations for `readMigrationFiles` | `meta/_journal.json`: the journal gives the composition and order; a `when` that does not grow is a refusal, because the 0.45 migrator skips such an entry ([`drizzle-journal.drizzle-045.db.spec.ts`](src/gate/drizzle-journal.drizzle-045.db.spec.ts)) | a folder per migration, `<time>_<name>/migration.sql`, in drizzle-orm 1.0's order (`localeCompare` of the folder names). On an existing database the 1.0 migrator applies a folder merged later with an older name after the newer ones; the gate judges the name order, the order of a fresh database ([`drizzle-migrator.drizzle-1.db.spec.ts`](test-deps/drizzle-1/specs/drizzle-migrator.drizzle-1.db.spec.ts), [`read-migration-files.drizzle-1.spec.ts`](test-deps/drizzle-1/specs/read-migration-files.drizzle-1.spec.ts)) |
+| RLS on a drizzle table | `.enableRLS()` | `.enableRLS()` still works and is deprecated in favour of `pgTable.withRLS(...)` ([drizzle docs](https://orm.drizzle.team/docs/rls)) |
+| module format of drizzle-orm | CommonJS and ESM | ESM only: this CommonJS package loads it with `require` of an ES module (Node.js 24); a jest (CommonJS) setup must transform drizzle-orm's files, as [`jest.drizzle-1.config.js`](jest.drizzle-1.config.js) does |
+| checked here | the full suite, the replica and PgBouncer suites, typecheck, the published declarations, the consumer matrix | the full suite (a second run of `pnpm test`), typecheck, the published declarations |
+
+The API of this package is the same on both lines.
+
 ## Compatibility
 
 - Node.js ≥ 24.
 - PostgreSQL 15, 16, 17, 18 (the full suite runs on each); real PgBouncer in transaction mode in front of 15–18;
   hot standby on 16–18. Below 15 there is no `security_invoker` for views. Odyssey is not tested.
-- `@hoshinotatsuya/pg-runtime` 0.7.1+, `drizzle-orm` 0.45.x, `pg` 8.18+.
+- `@hoshinotatsuya/pg-runtime` 0.7.1+ (0.10.0+ with drizzle-orm 1.0), `drizzle-orm` 0.45.x or 1.0
+  ([table above](#requirements-drizzle-orm-045-and-10)), `pg` 8.18+.
 
 ## Testing and development
 
 ```sh
 pnpm install
-pnpm typecheck        # sources, examples, and README examples verbatim
+pnpm typecheck        # sources, examples, README examples verbatim; against drizzle-orm 0.45 and 1.0
 pnpm lint
-pnpm test             # needs Docker: a throwaway postgres:17-alpine (PG_TEST_URL — an existing server)
+pnpm test             # needs Docker: a throwaway postgres:17-alpine (PG_TEST_URL — an existing server);
+                      # the suite against drizzle-orm 0.45, then against 1.0
 pnpm test:replica     # needs Docker: primary + hot standby (streaming replication)
 pnpm test:pgbouncer   # needs Docker: PostgreSQL behind PgBouncer (edoburu/pgbouncer) in transaction mode
 pnpm test:consumers   # packs the build into throwaway commonjs/node16/nodenext/ESM projects
 pnpm build
 ```
 
-Tests run through `jest-groups`: groups of at most 300 tests, one after another, at most 2 workers. Database
+Tests run through `jest-groups`: groups of at most 300 tests, one after another, at most 2 workers. `pnpm test`
+runs the suite twice: against drizzle-orm 0.45 (the root devDependency) and against 1.0 (the workspace package
+`test-deps/drizzle-1`, `jest.drizzle-1.config.js`); `src/drizzle-line.drizzle-045.spec.ts` and
+`test-deps/drizzle-1/specs/drizzle-line.drizzle-1.db.spec.ts` prove that each run loads its line, including inside
+`@hoshinotatsuya/pg-runtime`. `pnpm typecheck` also compiles the sources, specs and examples against 1.0 and the
+published declarations against both lines (`scripts/check-public-types.sh`). Database
 suites run under an **application role without superuser and BYPASSRLS that owns the tables** (the strictest
 layout); `PG_TEST_IMAGE=postgres:15-alpine` (… `18-alpine`) selects the server version.
 `scripts/layout-oracle.sh` re-records how golang-migrate, dbmate and Flyway order the migration fixtures.

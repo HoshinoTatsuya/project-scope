@@ -68,9 +68,9 @@ export const createScopeTestDatabase = async (): Promise<ScopeTestDatabase> => {
     urls,
     admin: pool('admin', 4),
     app,
-    appDb: drizzle(app),
+    appDb: drizzle({ client: app }),
     maintenance,
-    maintenanceDb: drizzle(maintenance),
+    maintenanceDb: drizzle({ client: maintenance }),
     reader: pool('reader', 4),
     pool,
     extraRole: async (label, attributes = '') => {

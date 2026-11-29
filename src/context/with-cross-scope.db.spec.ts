@@ -160,7 +160,7 @@ describeDb('cross-scope access — only with a separate role and a reason [PG_TE
     let ran = false;
     try {
       const error = await rejectionOf(
-        withCrossScope(drizzle(single), scope, REASON, async () => {
+        withCrossScope(drizzle({ client: single }), scope, REASON, async () => {
           ran = true;
         }),
       );
@@ -174,7 +174,7 @@ describeDb('cross-scope access — only with a separate role and a reason [PG_TE
 
   it('a session reason from a cross-scope access work does not go to the next owner of the connection', async () => {
     const single = database.pool('maintenance', 1);
-    await withCrossScope(drizzle(single), scope, REASON, (_tx, client) =>
+    await withCrossScope(drizzle({ client: single }), scope, REASON, (_tx, client) =>
       client.query('SELECT set_config($1, $2, false)', [scope.reasonSetting, REASON.reason]),
     );
     const { rows } = await single.query<{ reason: string | null }>(

@@ -78,7 +78,7 @@ describeReplica('assertScopeReady and withScope on a hot standby [PG_REPLICA_URL
   });
 
   it('withScope on the replica reads only its own scope, a write is a server refusal', async () => {
-    const db = drizzle(replicaApp);
+    const db = drizzle({ client: replicaApp });
     const rows = await withScope(db, scope, PROJECT.a, async (_tx, client) =>
       (await client.query<{ body: string }>('SELECT body FROM items ORDER BY body')).rows.map(
         (row) => row.body,

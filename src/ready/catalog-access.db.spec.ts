@@ -137,7 +137,7 @@ describeDb('assertScopeReady: paths of access to the scope data [PG_TEST_URL req
       "SELECT pg_relation_filepath('items') AS path",
     );
     const found = await withScope(
-      drizzle(reader.pool),
+      drizzle({ client: reader.pool }),
       scope,
       PROJECT.a,
       async (_tx, client) =>

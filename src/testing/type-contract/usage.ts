@@ -17,7 +17,7 @@ import {
  * reject; without an error on such a line the compiler itself answers TS2578.
  */
 export async function contract(pool: Pool, anyColumnType: ScopeColumnType): Promise<void> {
-  const db = drizzle(pool);
+  const db = drizzle({ client: pool });
   const uuidScope = defineProjectScope({
     setting: 'app.project_id',
     column: 'project_id',

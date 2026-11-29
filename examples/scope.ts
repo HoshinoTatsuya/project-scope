@@ -58,7 +58,7 @@ export const startup = async (pool: Pool): Promise<void> => {
 // 4. Requests: the scope id lives only for one transaction (SET LOCAL). Check that the user may access the
 // project BEFORE this call — RLS separates scopes, it does not know who is asking.
 export const listDocuments = (pool: Pool, projectId: string) =>
-  withScope(drizzle(pool), projectScope, projectId, (tx) =>
+  withScope(drizzle({ client: pool }), projectScope, projectId, (tx) =>
     // The WHERE stays: the policy catches the place where it was forgotten.
     tx.select().from(documents).where(eq(documents.projectId, projectId)),
   );
@@ -66,7 +66,7 @@ export const listDocuments = (pool: Pool, projectId: string) =>
 // 5. Maintenance across all scopes: only through a pool opened under the maintenance role, with a reason.
 export const purgeOldDocuments = (maintenancePool: Pool, before: Date) =>
   withCrossScope(
-    drizzle(maintenancePool),
+    drizzle({ client: maintenancePool }),
     projectScope,
     { reason: 'retention: delete documents older than 90 days' }, // 10-1000 visible characters
     (tx) => tx.delete(documents).where(lt(documents.createdAt, before)),

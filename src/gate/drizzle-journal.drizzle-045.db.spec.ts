@@ -61,7 +61,7 @@ describeDb(
         join(dir, '0002_fix.sql'),
         'CREATE OR REPLACE VIEW documents_v WITH (security_invoker = true) AS SELECT * FROM documents;',
       );
-      const db = drizzle(database.app);
+      const db = drizzle({ client: database.app });
       journal([
         ['0000_init', 1000],
         ['0001_view', 3000],

@@ -2,6 +2,7 @@ node_modules/
 dist/
 coverage/
 .jest-report.json
+.jest-report.drizzle-1.json
 .jest-replica-report.json
 .jest-pgbouncer-report.json
 *.tsbuildinfo

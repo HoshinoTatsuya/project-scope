@@ -1,5 +1,5 @@
 import { is, SQL, StringChunk, Subquery, View } from 'drizzle-orm';
-import { CasingCache, toCamelCase, toSnakeCase } from 'drizzle-orm/casing';
+import { toCamelCase, toSnakeCase } from 'drizzle-orm/casing';
 import {
   getMaterializedViewConfig,
   getTableConfig,
@@ -15,6 +15,8 @@ import type { ProjectScope } from '../types/project-scope.type';
 import type { SchemaScopeOptions } from '../types/schema-scope-options.type';
 import type { SchemaScopeReport } from '../types/schema-scope-report.type';
 import { allowanceProblems } from './allowance-problems';
+import { columnSqlName } from './column-sql-name';
+import { databaseCasingExists } from './database-casing-exists';
 import { sqlObjectName } from './sql-object-name';
 
 /**
@@ -39,7 +41,9 @@ import { sqlObjectName } from './sql-object-name';
  *   need are violations, as there too (the coverage merges both reports);
  * - a field without an explicit name that becomes the scope column only with the
  *   `casing` of the database, when `casing` is not passed, is a violation: "I do not know which name
- *   goes into SQL" is not "there is no column".
+ *   goes into SQL" is not "there is no column". drizzle-orm 1.0 has no database casing (the table
+ *   definition names the column, `columnSqlName`): there the name is known, and a passed `casing`
+ *   is a refusal, since it would describe a conversion that 1.0 does not make.
  *
  * `schema` is the export of a schema module (an object) or an array of them. drizzle `is` and
  * `getTableConfig` recognise tables of another copy of drizzle-orm too.
@@ -49,16 +53,22 @@ export function schemaScopeViolations(
   schema: unknown,
   options: SchemaScopeOptions = {},
 ): SchemaScopeReport {
-  const casing = new CasingCache(options.casing);
+  const databaseCasing = databaseCasingExists();
+  if (options.casing !== undefined && !databaseCasing) {
+    throw new Error(
+      `schemaScopeViolations: casing '${options.casing}' is a database option of drizzle-orm 0.45; drizzle-orm 1.0 names the columns in the table definition (snakeCase.table, camelCase.table) and the gate reads that name: remove casing`,
+    );
+  }
   const ambiguous = new Set<string>();
   const columnNames = (columns: readonly unknown[]): string[] =>
     columns
       .filter((column): column is PgColumn => is(column, PgColumn))
       .map((column) => {
-        const name = casing.getColumnCasing(column);
+        const name = columnSqlName(column, options.casing);
         // A field without an explicit name that would become the scope column with the database casing:
         // which name goes into SQL is decided by casing, which was not passed to the gate.
         if (
+          databaseCasing &&
           options.casing === undefined &&
           column.keyAsName &&
           name !== scope.column &&
@@ -119,7 +129,9 @@ export function schemaScopeViolations(
     }
     if (is(node, StringChunk)) {
       // The query text: a scope table or a schema view over it — by name.
-      for (const name of (node.value.join(' ').match(anyName) ?? []).map(sqlObjectName)) {
+      // The chunk text: a list of strings in 0.45, one string in 1.0 (flat() takes both).
+      const text = [node.value].flat().join(' ');
+      for (const name of (text.match(anyName) ?? []).map(sqlObjectName)) {
         const found = isScopeTable(name) ? name : scopeTableRead(viewsByName.get(name), depth + 1);
         if (found !== null) {
           return found;

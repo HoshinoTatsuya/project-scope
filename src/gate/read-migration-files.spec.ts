@@ -1,36 +1,14 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { readMigrationFiles as readMigrationFilesOfDrizzle } from 'drizzle-orm/migrator';
 import { MIGRATION_LAYOUT } from '../constants/migration-layout.constant';
 import { SCOPE_COLUMN_TYPE } from '../constants/scope-column-type.constant';
 import { defineProjectScope } from '../scope/define-project-scope';
+import { drizzleJournalText as journal } from '../testing/drizzle-journal-text';
+import { withMigrationDirectory as withDirectory } from '../testing/with-migration-directory';
 import type { MigrationFile } from '../types/migration-file.type';
 import { migrationScopeViolations } from './migration-scope-violations';
 import { readMigrationFiles } from './read-migration-files';
-
-/** A migrations directory in a temporary folder: path → text. */
-const withDirectory = <T>(files: Record<string, string>, read: (dir: string) => T): T => {
-  const dir = mkdtempSync(join(tmpdir(), 'project-scope-migrations-'));
-  try {
-    for (const [path, sql] of Object.entries(files)) {
-      mkdirSync(join(dir, path, '..'), { recursive: true });
-      writeFileSync(join(dir, path), sql);
-    }
-    return read(dir);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-};
-
-/** A drizzle-kit journal: `when` grows, as drizzle-kit writes it (the creation time of the migration). */
-const journal = (...tags: string[]): string =>
-  JSON.stringify({
-    version: '7',
-    dialect: 'postgresql',
-    entries: tags.map((tag, idx) => ({ idx, version: '7', when: 1_794_700_000_000 + idx * 1000, tag })),
-  });
 
 const names = (dir: string, layout?: Parameters<typeof readMigrationFiles>[1]): string[] =>
   readMigrationFiles(dir, layout).map((file) => file.name);
@@ -79,24 +57,6 @@ describe('readMigrationFiles: the composition and the order as in the layout too
     );
   });
 
-  it('a drizzle journal with a BOM or not JSON is a refusal with a reason (as drizzle-orm, which refuses on it too), not a raw SyntaxError', () => {
-    for (const [text, why] of [
-      [`\ufeff${journal('0000_a')}`, /BOM.*drizzle-orm refuses on it/],
-      ['{"entries": [', /meta\/_journal\.json — not JSON/],
-    ] as const) {
-      withDirectory({ 'meta/_journal.json': text, '0000_a.sql': 'SELECT 1;' }, (dir) => {
-        expect(() => names(dir)).toThrow(why);
-        // The tool itself refuses on the same journal: the gate does not accept what drizzle-orm will not apply.
-        expect(() => readMigrationFilesOfDrizzle({ migrationsFolder: dir })).toThrow(SyntaxError);
-      });
-    }
-    // A twin: the same journal without a BOM is read.
-    withDirectory({ 'meta/_journal.json': journal('0000_a'), '0000_a.sql': 'SELECT 1;' }, (dir) => {
-      expect(names(dir)).toEqual(['0000_a.sql']);
-      expect(readMigrationFilesOfDrizzle({ migrationsFolder: dir })).toHaveLength(1);
-    });
-  });
-
   it('a layout that does not exist (bypassing the types) is a refusal, not a branch of another tool', () => {
     withDirectory({ '1_init.sql': '-- migrate:up\nSELECT 1;\n' }, (dir) =>
       expect(() => names(dir, 'sqitch' as never)).toThrow(`the layout of ${dir} is not determined`),
@@ -119,6 +79,16 @@ describe('readMigrationFiles: the composition and the order as in the layout too
         expect(names(dir, MIGRATION_LAYOUT.drizzle)).toEqual([
           '20261115000000_a/migration.sql',
           '20261116000000_b/migration.sql',
+        ]),
+    );
+    // The same time: drizzle-orm 1.0 compares the names with localeCompare, so `_a` goes before `_B`
+    // (a code-unit sort puts `B` first); test-deps/drizzle-1/specs checks this against drizzle itself.
+    withDirectory(
+      { '20261115000000_B/migration.sql': 'SELECT 2;', '20261115000000_a/migration.sql': 'SELECT 1;' },
+      (dir) =>
+        expect(names(dir, MIGRATION_LAYOUT.drizzle)).toEqual([
+          '20261115000000_a/migration.sql',
+          '20261115000000_B/migration.sql',
         ]),
     );
     withDirectory({ '20261115000000_a/migration.sql': 'SELECT 1;', 'loose.sql': 'SELECT 2;' }, (dir) =>

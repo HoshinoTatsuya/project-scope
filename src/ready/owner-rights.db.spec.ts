@@ -242,7 +242,7 @@ describeDb('assertScopeReady: owner rights and paths past the tables [PG_TEST_UR
       const single = database.pool('app', 1);
       const seen: string[] = [];
       single.on('connect', (client) => client.on('notice', (notice) => seen.push(notice.message ?? '')));
-      await withScope(drizzle(single), scope, PROJECT.a, (_tx, client) =>
+      await withScope(drizzle({ client: single }), scope, PROJECT.a, (_tx, client) =>
         client.query('SELECT body FROM notes WHERE public.peek(body)'),
       );
       // The bypass is real: the condition is evaluated before the policy — on a row of scope B (notes without an index on the scope).
@@ -291,7 +291,7 @@ describeDb('assertScopeReady: owner rights and paths past the tables [PG_TEST_UR
     try {
       const fresh = database.pool('app', 1);
       expect(
-        await rejectionOf(withScope(drizzle(fresh), scope, PROJECT.a, async () => 'work')),
+        await rejectionOf(withScope(drizzle({ client: fresh }), scope, PROJECT.a, async () => 'work')),
       ).toBeInstanceOf(ScopeConflictError);
       expect(await problemsOf(fresh, scope)).toEqual([[SCOPE_PROBLEM.contextOutsideTransaction, null]]);
     } finally {

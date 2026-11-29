@@ -12,6 +12,33 @@ All notable changes to this package are documented here. The format follows
   titles registered by `scopeCoverageGate`, log lines of the scripts, code comments and test names
   are now in English. Problem codes (`SCOPE_PROBLEM`) and error classes are unchanged — match on
   them instead of text.
+- **drizzle-orm 1.0 support** next to 0.45: the peer range is `>=0.45.2 <0.46 || >=1.0.0-rc.6 <2`, and the
+  `@hoshinotatsuya/pg-runtime` peer range adds `^0.10.0` (its release with drizzle-orm 1.0 and English messages;
+  the devDependency is 0.10.0). Where the lines differ:
+  - the schema gate takes a column's SQL name from the line: 0.45 converts a column without an explicit name by
+    the database `casing` (as before), 1.0 has no database casing and names the column in the table definition
+    (`snakeCase.table`), so the gate reads `column.name`, does not report that field as ambiguous, and refuses a
+    `casing` option with an explanation; `sql` text in a view is read in both chunk forms;
+  - `readMigrationFiles` orders drizzle-kit 1.0 migration folders (`<time>_<name>/migration.sql`) with
+    `localeCompare` of the folder names, as drizzle-orm 1.0's migrator does (it used to be a code-unit sort, which
+    differed for folders with the same time, e.g. `…_a` and `…_B`).
+- `pnpm test` runs the suite twice, one run after the other, each through jest-groups: against drizzle-orm 0.45.2
+  and against 1.0.0-rc.6 (workspace package `test-deps/drizzle-1`, `jest.drizzle-1.config.js`); a spec in each run
+  proves the loaded line, including inside pg-runtime. 0.45-only specs are `*.drizzle-045.*`, 1.0-only specs live in
+  `test-deps/drizzle-1/specs` (the real 1.0 migrator, its migration reader, the 1.0 casing). `pnpm typecheck` also
+  compiles sources, specs and examples against 1.0 and the published declarations against both lines
+  (`scripts/check-public-types.sh`).
+- Specs, examples and the README build the database with `drizzle({ client: pool })`: in drizzle-orm 1.0
+  `drizzle(pool)` builds a separate pool from default settings.
+- README: a first screen (the problem in one sentence, install, a 15-line example from `examples/first-screen.ts`,
+  "Why not X?", the RLS pitfalls checked at startup with the specs that prove them, "What it does", contents) and a
+  requirements table for both drizzle-orm lines; the reference material is kept below.
+
+### Migration
+
+- On drizzle-orm 1.0, build the database with `drizzle({ client: pool })` and do not pass `casing` to the gate.
+- Replace matches on Russian message fragments with the English text, or match on error classes and
+  `SCOPE_PROBLEM` codes.
 
 ## 0.3.2 — 2026-11-21
 

@@ -1,0 +1,17 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "noEmit": true,
+    "paths": {
+      "drizzle-orm": ["./test-deps/drizzle-1/node_modules/drizzle-orm"],
+      "drizzle-orm/*": ["./test-deps/drizzle-1/node_modules/drizzle-orm/*"],
+      "@hoshinotatsuya/project-scope": ["./src/index.ts"],
+      "@hoshinotatsuya/project-scope/drizzle": ["./src/drizzle.ts"],
+      "@hoshinotatsuya/project-scope/gate": ["./src/gate.ts"],
+      "@hoshinotatsuya/project-scope/gate/jest": ["./src/gate-jest.ts"]
+    }
+  },
+  "include": ["src", "examples", "test-deps/drizzle-1/specs"],
+  "exclude": ["src/**/*.drizzle-045.*"]
+}

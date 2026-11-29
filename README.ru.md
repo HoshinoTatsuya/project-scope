@@ -5,6 +5,110 @@
 
 [English](README.md) · [Изменения](CHANGELOG.md)
 
+Один запрос, в котором забыли `WHERE tenant_id = …`, возвращает строки чужих арендаторов, а row-level security,
+написанная вручную как страховка, имеет тихие дыры; этот пакет генерирует политики, задаёт арендатора только на
+одну транзакцию и на старте проверяет базу на эти дыры.
+
+```sh
+pnpm add @hoshinotatsuya/project-scope @hoshinotatsuya/pg-runtime drizzle-orm pg
+```
+
+<!-- example: examples/first-screen.ts -->
+```ts
+import { defineProjectScope, scopePolicySql, withScope } from '@hoshinotatsuya/project-scope';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { pgTable, uuid } from 'drizzle-orm/pg-core';
+import type { Pool } from 'pg';
+
+const tenants = defineProjectScope({
+  setting: 'app.tenant_id', column: 'tenant_id', columnType: 'uuid', tables: ['invoices'],
+});
+const invoices = pgTable('invoices', { id: uuid('id').primaryKey(), tenantId: uuid('tenant_id').notNull() });
+
+// In a migration: ENABLE + FORCE RLS, a policy that sees zero rows without a context, REVOKE TRUNCATE.
+export const migrationSql = scopePolicySql(tenants);
+// The query forgot `WHERE tenant_id = …` and still returns only this tenant's invoices.
+export const listInvoices = (pool: Pool, tenantId: string) =>
+  withScope(drizzle({ client: pool }), tenants, tenantId, (tx) => tx.select().from(invoices));
+```
+
+Вызовите `assertScopeReady(pool, tenants)` на старте: он не даст приложению подняться ни с одной из
+[ловушек ниже](#ловушки-rls-которые-проверяются-на-старте).
+
+## Почему не X?
+
+| Вместо project-scope | Что у него лучше | Что остаётся на вас |
+|---|---|---|
+| `WHERE tenant_id = …` в каждом запросе | ни ролей, ни политик, ни возможностей базы; планировщик видит фильтр; работает с любой базой и за любым пулером | один запрос, отчёт или скрипт без фильтра читает или меняет чужие строки, и база этому никак не мешает. Пакет оставляет ваш `WHERE` и добавляет за ним проверку в базе |
+| политики, написанные вручную ([`CREATE POLICY`](https://www.postgresql.org/docs/current/ddl-rowsecurity.html)) | никаких зависимостей; политика любой формы, в том числе по пользователю | [ловушки ниже](#ловушки-rls-которые-проверяются-на-старте): владелец таблицы и суперпользователь обходят политики, политика, терпимая к пустому контексту, отдаёт все строки, сессионный `SET` переживает транзакцию, представления и внешние ключи идут в обход RLS. Postgres сам ничего из этого не перепроверяет |
+| [RLS в стиле Supabase](https://supabase.com/docs/guides/database/postgres/row-level-security) с `auth.uid()` | политика знает пользователя, а не только арендатора, то есть это ещё и авторизация; сделано для клиентов, которые ходят в базу напрямую с JWT пользователя | из своего бэкенда утверждения JWT кто-то должен задавать на каждую транзакцию ([документация drizzle по RLS](https://orm.drizzle.team/docs/rls) показывает для этого обёртку с `set_config(…, true)`); `auth.uid()` равен `null` для JWT без `sub`; роль `service_role` секретного ключа имеет `bypassrls`; представления обходят RLS без `security_invoker = true` (все четыре пункта — со страницы Supabase). Этот пакет — для серверного кода на node-postgres и пользователей не знает: авторизация остаётся на вас |
+| собственная поддержка RLS в drizzle (`pgPolicy`, `.enableRLS()`; [документация](https://orm.drizzle.team/docs/rls)) | политики лежат рядом с таблицей, drizzle-kit их генерирует | `FORCE ROW LEVEL SECURITY` и `REVOKE TRUNCATE` (страница drizzle про RLS FORCE не упоминает; гейт миграций отмечает форму drizzle-kit без него, [`migration-scope-violations.spec.ts`](src/gate/migration-scope-violations.spec.ts)) и установка контекста. `scopePgPolicies(scope)` даёт те же политики объектами drizzle |
+
+## Ловушки RLS, которые проверяются на старте
+
+Каждую ловушку воспроизводит на настоящем Postgres спека по ссылке, под ролью приложения без суперправ, которая
+владеет таблицами (самая строгая раскладка).
+
+1. **Владелец таблицы обходит свои политики.** Один `ENABLE ROW LEVEL SECURITY` на владельца не действует: владельцы
+   таблиц обычно тоже обходят row security ([документация Postgres](https://www.postgresql.org/docs/current/ddl-rowsecurity.html)),
+   а роль, выполнившая миграции, обычно и есть владелец. `scopePolicySql` добавляет `FORCE ROW LEVEL SECURITY`;
+   `assertScopeReady` сообщает владельцу `owner-without-force`, а роли с `GRANT` — `rls-not-forced`
+   ([`assert-scope-ready.db.spec.ts`](src/ready/assert-scope-ready.db.spec.ts), «without FORCE: …»).
+2. **Тесты под суперпользователем зелёные по неправильной причине.** Суперпользователь (и любая роль с `BYPASSRLS`)
+   видит все строки, что бы ни говорили политики, поэтому набор проверок изоляции под `postgres` ничего не
+   доказывает. Спека показывает, что суперпользователь без контекста читает все три строки, а роль приложения —
+   ни одной, и что `assertScopeReady` отказывает с `superuser` и `bypass-rls` («under a superuser the isolation is
+   not checked: …» в том же файле).
+3. **Политика, которая без контекста отдаёт всё.** `current_setting('app.tenant_id', true)` равен `NULL` в новой
+   сессии и `''` после того, как его задала транзакция этой сессии
+   ([`isolation.db.spec.ts`](src/context/isolation.db.spec.ts), «an empty text scope does not match …»). Политика,
+   написанная с поправкой на это, например `USING (current_setting('app.tenant_id', true) IS NULL OR tenant_id = …)`,
+   отдаёт запросу без контекста все строки. Сгенерированная политика сравнивает через
+   `NULLIF(current_setting(…, true), '')`, поэтому без контекста запрос читает ноль строк, а любая запись
+   отклоняется (`42501`; «without context — zero rows and a write refusal» в `isolation.db.spec.ts`), а
+   `assertScopeReady` отвечает `policy-mismatch` и на терпимую форму, и на пять других почти правильных («the wrong
+   policy: …» в `assert-scope-ready.db.spec.ts`).
+4. **Сессионный `SET` отдаёт арендатора следующему пользователю соединения.** `SET app.tenant_id = …` без `LOCAL`
+   остаётся на соединении пула, а за PgBouncer в transaction mode попадает в транзакцию чужого клиента.
+   `withScope` задаёт значение через `set_config(…, true)` только на транзакцию; сессионное значение, найденное на
+   старте, — `context-outside-transaction` («a scope context outside a transaction …» в
+   `assert-scope-ready.db.spec.ts`), а под настоящим PgBouncer сессионный `set_config` внутри работы отклоняется
+   до отправки ([`pgbouncer.pooler.spec.ts`](src/context/pgbouncer.pooler.spec.ts), `pnpm test:pgbouncer`).
+5. **Представления и внешние ключи идут в обход RLS.** Представление выполняется с правами владельца, если нет
+   `security_invoker = true` (PostgreSQL 15+), а проверки ссылочной целостности — уникальность, первичные и внешние
+   ключи — всегда обходят row security ([документация Postgres](https://www.postgresql.org/docs/current/ddl-rowsecurity.html)).
+   `assertScopeReady` сообщает `view-not-invoker` (цепочка представлений судится целиком), `materialized-view` и
+   `foreign-key-across-scopes` для внешнего ключа между таблицами области без пары колонок области
+   ([`catalog.db.spec.ts`](src/ready/catalog.db.spec.ts)).
+
+Полный список проверок старта — в разделе [«Как подключить»](#как-подключить) (таблица кодов `SCOPE_PROBLEM`);
+гейт покрытия находит те же ошибки в схеме и миграциях до того, как они доберутся до базы.
+
+## Что делает пакет
+
+- Генерирует SQL миграции для каждой таблицы области: ENABLE + FORCE RLS, политика с `USING` и `WITH CHECK`,
+  необязательная политика роли обслуживания, `REVOKE TRUNCATE` ([«Как подключить»](#как-подключить)).
+- Выполняет вашу работу drizzle с арендатором, заданным только на эту транзакцию, отклоняет конфликтующие
+  вложенные области и смену контекста внутри работы ([«Как подключить»](#как-подключить)).
+- Пускает обслуживающие задачи ко всем арендаторам только под отдельной ролью и с записанной причиной
+  ([«Как подключить»](#как-подключить)).
+- Проверяет каталог на старте и отказывает со всеми найденными проблемами, а не «готово», если определить не
+  удалось ([«Как подключить»](#как-подключить)).
+- Проверяет схему drizzle и каждую миграцию в CI: каждая таблица с колонкой области есть в списке и защищена с той
+  миграции, которая её создала ([«Как подключить»](#как-подключить)).
+- Читает папки миграций drizzle-kit, Flyway, golang-migrate и dbmate в том порядке, в каком их применяют сами
+  инструменты ([«Проверка»](#проверка)).
+- Работает с drizzle-orm 0.45 и 1.0, PostgreSQL 15–18, за PgBouncer в transaction mode
+  ([«Требования»](#требования-drizzle-orm-045-и-10)).
+
+## Содержание
+
+- [Обзор](#обзор) · [Установка](#установка) · [Чего это НЕ делает](#чего-это-не-делает)
+- [Как подключить](#как-подключить) · [Цена](#цена) · [Перевод существующих таблиц](#перевод-существующих-таблиц)
+- [Требования: drizzle-orm 0.45 и 1.0](#требования-drizzle-orm-045-и-10) · [Проверка](#проверка)
+
+## Обзор
+
 Изоляция данных по области — проекту, арендатору, организации (имя колонки и параметра настраивается) — на row-level security Postgres как **второй рубеж** поверх `WHERE project_id = …` в коде. Один забытый фильтр перестаёт быть утечкой чужих строк: запрос видит и пишет только строки области своей транзакции.
 
 | Что | Чем |
@@ -24,7 +128,7 @@ pnpm add @hoshinotatsuya/project-scope @hoshinotatsuya/pg-runtime drizzle-orm pg
 pnpm add -D @types/pg   # необязательно, для TypeScript
 ```
 
-Peer-зависимости: `@hoshinotatsuya/pg-runtime` `^0.7.1 || ^0.8.0 || ^0.9.0` (одна копия на процесс: вложенность транзакций распознаётся через неё), `drizzle-orm` `>=0.45.2 <0.46`, `pg` `^8.18.0`, `@jest/globals` `>=29` (необязательна, только для входа `/gate/jest`), `@types/pg` `>=8.15.0` (необязательна). Node.js ≥ 24, PostgreSQL 15–18.
+Peer-зависимости: `@hoshinotatsuya/pg-runtime` `^0.7.1 || ^0.8.0 || ^0.9.0 || ^0.10.0` (одна копия на процесс: вложенность транзакций распознаётся через неё; с drizzle-orm 1.0 — 0.10.0), `drizzle-orm` `>=0.45.2 <0.46 || >=1.0.0-rc.6 <2` ([обе линии](#требования-drizzle-orm-045-и-10)), `pg` `^8.18.0`, `@jest/globals` `>=29` (необязательна, только для входа `/gate/jest`), `@types/pg` `>=8.15.0` (необязательна). Node.js ≥ 24, PostgreSQL 15–18.
 
 Все примеры кода, помеченные как примеры, — файлы каталога [`examples/`](examples): `pnpm typecheck` проверяет их против исходников пакета и сверяет, что README цитирует их дословно. Пример ниже прогнан на Postgres 17 под ролью приложения без суперправ, владеющей таблицами: `assertScopeReady` проходит, `listDocuments` отдаёт строки только своего проекта, запрос БЕЗ `WHERE` внутри `withScope` — тоже только их, без контекста — ноль строк, `withCrossScope` под ролью приложения — `CrossScopeRefusedError`.
 
@@ -113,7 +217,7 @@ export const startup = async (pool: Pool): Promise<void> => {
 // 4. Requests: the scope id lives only for one transaction (SET LOCAL). Check that the user may access the
 // project BEFORE this call — RLS separates scopes, it does not know who is asking.
 export const listDocuments = (pool: Pool, projectId: string) =>
-  withScope(drizzle(pool), projectScope, projectId, (tx) =>
+  withScope(drizzle({ client: pool }), projectScope, projectId, (tx) =>
     // The WHERE stays: the policy catches the place where it was forgotten.
     tx.select().from(documents).where(eq(documents.projectId, projectId)),
   );
@@ -121,7 +225,7 @@ export const listDocuments = (pool: Pool, projectId: string) =>
 // 5. Maintenance across all scopes: only through a pool opened under the maintenance role, with a reason.
 export const purgeOldDocuments = (maintenancePool: Pool, before: Date) =>
   withCrossScope(
-    drizzle(maintenancePool),
+    drizzle({ client: maintenancePool }),
     projectScope,
     { reason: 'retention: delete documents older than 90 days' }, // 10-1000 visible characters
     (tx) => tx.delete(documents).where(lt(documents.createdAt, before)),
@@ -270,14 +374,14 @@ scopeCoverageGate({
   migrations: join(__dirname, '../drizzle'), // the migrations directory
   migrationLayout: MIGRATION_LAYOUT.drizzle, // drizzle | flyway | golang-migrate | dbmate
   minSchemaTables: 1, // the selection must not degenerate: "0 violations" over 0 tables means nothing
-  casing: 'snake_case', // the same `casing` as drizzle(pool, { casing })
+  casing: 'snake_case', // drizzle-orm 0.45: the database casing of drizzle({ client, casing }); not on 1.0
 });
 ```
 
 - выборка не выродилась: таблиц схемы и миграций не меньше порогов, таблицы с колонкой области найдены (иначе «нарушений ноль» ничего не значит);
 - **схема:** каждая таблица drizzle с колонкой области — в списке области, каждая таблица списка — в схеме с этой колонкой. Имя колонки — то, что уходит в SQL: с `casing` базы drizzle (`drizzle(pool, { casing })`) поле `projectId: uuid()` — это `project_id`. Поле без явного имени, которое колонкой области становится только при `casing`, без переданного `casing` — нарушение. Материализованное представление над данными области и представление над ними без `.with({ securityInvoker: true })` — нарушения, кроме записанных в `notScoped` с причиной (`.existing()` представление — объект вне миграций drizzle, его судит `assertScopeReady`). «Над данными области» — колонка области в выборке ИЛИ запрос представления читает таблицу области: `count(*) FROM items` колонки не выводит, а сводит строки всех областей. Запрос читается по объектам drizzle (таблица, подзапрос, другое представление схемы) и по тексту `sql\`…\`` (имена таблиц области и представлений схемы). Причина `notScoped` короче порога и ненужная запись — нарушения и при прямом вызове `schemaScopeViolations`; в покрытии запись «лишняя», только если не понадобилась ни схеме, ни миграциям, а короткая причина — одна строка;
 - **состав и порядок миграций каталога — как у самого инструмента** (`migrationLayout`, `MIGRATION_LAYOUT`). Правила сверены с настоящими инструментами: фикстуры `src/testing/layout-oracle` применены golang-migrate 4.18.3, dbmate 2.38.1 и Flyway OSS 11.20.3 к Postgres (`scripts/layout-oracle.sh`), их ответы записаны в `answers.json`, и спека требует от гейта тех же путей в том же порядке:
-  - `drizzle` — по `meta/_journal.json`; `when` записей обязан строго расти (мигратор drizzle-orm на существующей базе применяет только `when` больше последнего применённого — запись с меньшим пропускается молча, проверено настоящим мигратором); файл вне журнала — отказ; без журнала — каталоги `<время>_имя/migration.sql`;
+  - `drizzle` — по `meta/_journal.json`; `when` записей обязан строго расти (мигратор drizzle-orm на существующей базе применяет только `when` больше последнего применённого — запись с меньшим пропускается молча, проверено настоящим мигратором); файл вне журнала — отказ; без журнала (drizzle-kit 1.0) — каталоги `<время>_имя/migration.sql` в порядке drizzle-orm 1.0 (`localeCompare` имён каталогов);
   - `flyway` — всё дерево каталога; `V<версия>__` (префикс с учётом регистра, суффикс `.sql` в любом) по версии числами (`V2` раньше `V10`, `1.0` = `1` = `01` — повтор версии отказ, как у Flyway); `R__` — последними, по описанию (`_` → пробел, порядок строк Java); `U…` (откат) не применяется;
   - `golang-migrate` — только верхний уровень (подкаталоги не читает); `<номер>_<имя>.up.<любое расширение>` (`2_x.up.SQL`, `3_x.up.psql`, `4_x.up.sql.bak` — тоже миграции) по номеру; `1_` и `0001_` — одна версия, отказ;
   - `dbmate` — только верхний уровень; `<цифры>….sql` в порядке ИМЁН ФАЙЛОВ строкой (`10_` раньше `2_`), секция `-- migrate:up` (маркер с начала строки; без него или с операторами до него dbmate файл не применяет — отказ); одинаковые цифры — отказ.
@@ -321,8 +425,23 @@ scopeCoverageGate({
 
 Откат — `ALTER TABLE … DISABLE ROW LEVEL SECURITY` (код с `withScope` продолжает работать).
 
+## Требования: drizzle-orm 0.45 и 1.0
+
+| | drizzle-orm 0.45 (`>=0.45.2 <0.46`) | drizzle-orm 1.0 (`>=1.0.0-rc.6 <2`) |
+|---|---|---|
+| `@hoshinotatsuya/pg-runtime` | 0.7.1 и новее | 0.10.0 и новее (первый выпуск с drizzle-orm 1.0 в диапазоне peer) |
+| как построить базу | `drizzle({ client: pool })` (и `drizzle(pool)`) | только `drizzle({ client: pool })`: `drizzle(pool)` читает пул как объект настроек и строит новый пул с настройками по умолчанию, то есть `withScope` работал бы на пуле, который вы не настраивали (проверено в `@hoshinotatsuya/pg-runtime`) |
+| колонка без явного имени (`tenantId: uuid()`) | имя даёт параметр базы `casing` (`drizzle({ client, casing })`); тот же `casing` передайте гейту ([`schema-scope-violations.drizzle-045.spec.ts`](src/gate/schema-scope-violations.drizzle-045.spec.ts)) | имя даёт определение таблицы (`snakeCase.table(...)`); гейт читает это имя, а параметр `casing` — отказ: в 1.0 у базы нет `casing` ([`schema-scope-violations.drizzle-1.spec.ts`](test-deps/drizzle-1/specs/schema-scope-violations.drizzle-1.spec.ts)) |
+| миграции drizzle-kit для `readMigrationFiles` | `meta/_journal.json`: состав и порядок — из журнала; `when`, который не растёт, — отказ, потому что мигратор 0.45 такую запись пропускает ([`drizzle-journal.drizzle-045.db.spec.ts`](src/gate/drizzle-journal.drizzle-045.db.spec.ts)) | каталог на миграцию, `<время>_<имя>/migration.sql`, в порядке drizzle-orm 1.0 (`localeCompare` имён каталогов). На существующей базе мигратор 1.0 применяет каталог, влитый позже со СТАРШИМ именем, после более новых; гейт судит порядок имён, то есть порядок новой базы ([`drizzle-migrator.drizzle-1.db.spec.ts`](test-deps/drizzle-1/specs/drizzle-migrator.drizzle-1.db.spec.ts), [`read-migration-files.drizzle-1.spec.ts`](test-deps/drizzle-1/specs/read-migration-files.drizzle-1.spec.ts)) |
+| RLS на таблице drizzle | `.enableRLS()` | `.enableRLS()` ещё работает и объявлен устаревшим в пользу `pgTable.withRLS(...)` ([документация drizzle](https://orm.drizzle.team/docs/rls)) |
+| формат модулей drizzle-orm | CommonJS и ESM | только ESM: этот CommonJS-пакет загружает его через `require` ES-модуля (Node.js 24); настройка jest (CommonJS) обязана преобразовывать файлы drizzle-orm, как это делает [`jest.drizzle-1.config.js`](jest.drizzle-1.config.js) |
+| что проверено здесь | полный набор, наборы реплики и PgBouncer, typecheck, публикуемые декларации, матрица потребителей | полный набор (второй прогон `pnpm test`), typecheck, публикуемые декларации |
+
+API пакета на обеих линиях одинаковый.
+
 ## Проверка
 
+- `pnpm test` прогоняет набор дважды, один прогон за другим: против drizzle-orm 0.45 (корневая devDependency) и против 1.0 (пакет рабочего пространства `test-deps/drizzle-1`, `jest.drizzle-1.config.js`); `src/drizzle-line.drizzle-045.spec.ts` и `test-deps/drizzle-1/specs/drizzle-line.drizzle-1.db.spec.ts` доказывают, что каждый прогон загружает свою линию, в том числе внутри `@hoshinotatsuya/pg-runtime`. `pnpm typecheck` компилирует исходники, спеки и примеры ещё и против 1.0, а публикуемые декларации — против обеих линий (`scripts/check-public-types.sh`).
 - `pnpm test` — группы jest-groups на одноразовом Postgres 17 в docker (`scripts/with-postgres.sh`; в CI — сервис). Наборы с базой работают под РОЛЬЮ ПРИЛОЖЕНИЯ без суперправ и BYPASSRLS, которая ещё и владелец таблиц (самая строгая раскладка: без FORCE она политик не проходила бы). Отдельная проверка показывает, что под суперпользователем изоляция не проверяется (он видит все строки без контекста), и `assertScopeReady` это ловит. Набор каталога (`catalog.db.spec.ts`) строит каждый обход — таблицу через `DO $$`, материализованное представление с `REFRESH` в области, внешний ключ с каскадом, `TRUNCATE`, роль входа с BYPASSRLS, `pg_execute_server_program`, недетерминированную колацию, наследника, правило — и показывает и сам обход, и то, что проверка его называет.
 - Тот же набор — на Postgres 15, 16 и 18 (`PG_TEST_IMAGE=postgres:15-alpine pnpm test`): CREATEROLE ниже 16 (в том числе через членство) проверяется настоящим сервером 15, членство без INHERIT и SET — 16+. Набор прав владельца (`owner-rights.db.spec.ts`) строит каждый обход настоящим — функцию `SECURITY DEFINER` суперпользователя, процедуру, функцию роли сквозного доступа, триггер и событийный триггер, параметр области в определении функции, LEAKPROOF с notice, внешнюю таблицу через сопоставление пользователя — и чистую базу с 30+ расширениями contrib, где отказа быть не должно.
 - Раскладки миграций — по ответам самих инструментов: `scripts/layout-oracle.sh` (docker, внутренняя сеть) применяет фикстуры `src/testing/layout-oracle` golang-migrate, dbmate и Flyway к Postgres и записывает, что применено и в каком порядке; `read-migration-files.oracle.spec.ts` сверяет с этим гейт без docker. Журнал drizzle — настоящим мигратором drizzle-orm (`drizzle-journal.db.spec.ts`).
@@ -336,6 +455,9 @@ scopeCoverageGate({
 
 | Дефект | Мутация (снятая правка) | Спека | Красных |
 |---|---|---|---|
+| имя колонки по линии drizzle-orm | определение «у базы есть `casing`» всегда «да» / всегда «нет» | гейт схемы, 1.0 / 0.45 | 2 из 3 / 1 из 2 |
+| текст `sql` в представлении на drizzle-orm 1.0 (одна строка вместо списка) | читается только список строк | гейт схемы, прогон 1.0 | 1 из 7 |
+| порядок каталогов drizzle-kit 1.0 | `sort()` вместо `localeCompare` | чтение миграций + сверка с читателем drizzle 1.0 | 2 из 13 |
 | внешний ключ мимо RLS | проверка «ключ в паре колонок области» в проходе по каталогу / в гейте | каталог / обходы гейта | 1 из 15 / 1 из 16 |
 | материализованное представление, представление без `security_invoker`, цепочка представлений, правило | каждое снято в каталоге; в гейте; в гейте схемы | каталог / обходы гейта / гейт схемы | ≥ 1 каждая |
 | `SELECT … INTO` | гейт не видит оператор | обходы гейта | 1 из 16 |

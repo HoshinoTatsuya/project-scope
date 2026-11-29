@@ -150,7 +150,7 @@ describeDb('scope isolation under the application role [PG_TEST_URL required]', 
 
   it('the context does not go to the next owner of a pool connection (SET LOCAL)', async () => {
     const single = database.pool('app', 1);
-    const db = drizzle(single);
+    const db = drizzle({ client: single });
     const inside = await withScope(db, scope, PROJECT.a, async (_tx, client) => ({
       pid: await pidOf(client),
       rows: await bodies(client),
@@ -167,7 +167,7 @@ describeDb('scope isolation under the application role [PG_TEST_URL required]', 
 
   it('the pooler scenario: one connection in turn for different scopes — each one sees only its own', async () => {
     const single = database.pool('app', 1);
-    const db = drizzle(single);
+    const db = drizzle({ client: single });
     const order = [PROJECT.a, PROJECT.b, PROJECT.a, PROJECT.empty, PROJECT.b];
     const seen: { pid: number; rows: string[] }[] = [];
     for (const project of order) {
@@ -197,7 +197,7 @@ describeDb('scope isolation under the application role [PG_TEST_URL required]', 
 
   it('parallel transactions of different scopes at the same time: each one sees only its own (by sets)', async () => {
     const parallel = database.pool('app', 10);
-    const db = drizzle(parallel);
+    const db = drizzle({ client: parallel });
     try {
       await Promise.all(
         Array.from({ length: 10 }, (_, index) => {
@@ -257,7 +257,7 @@ describeDb('scope isolation under the application role [PG_TEST_URL required]', 
     expect(String(conflict)).not.toContain(PROJECT.b);
     expect(String(conflict)).not.toContain(PROJECT.a);
     // Another scope on another pool is a refusal too: one call chain — one scope.
-    const otherPool = drizzle(database.pool('app', 1));
+    const otherPool = drizzle({ client: database.pool('app', 1) });
     const crossPool = await rejectionOf(
       withScope(database.appDb, scope, PROJECT.a, () => visible(PROJECT.b, 'items', otherPool)),
     );
@@ -295,7 +295,7 @@ describeDb('scope isolation under the application role [PG_TEST_URL required]', 
   });
 
   it('a nested withScope of the same scope on ANOTHER pool — its own transaction on its own connection, with the context', async () => {
-    const otherPool = drizzle(database.pool('app', 1));
+    const otherPool = drizzle({ client: database.pool('app', 1) });
     const seen = await withScope(database.appDb, scope, PROJECT.a, async (_tx, client) => {
       const outerPid = await pidOf(client);
       const inner = await withScope(otherPool, scope, PROJECT.a, async (_innerTx, innerClient) => ({
@@ -320,7 +320,7 @@ describeDb('scope isolation under the application role [PG_TEST_URL required]', 
 
   it('a session set_config and SET in the work do not go to the next owner of the connection', async () => {
     const single = database.pool('app', 1);
-    const db = drizzle(single);
+    const db = drizzle({ client: single });
     await withScope(db, scope, PROJECT.a, (_tx, client) =>
       client.query("SELECT set_config('app.project_id', $1, false)", [PROJECT.a]),
     );
@@ -406,7 +406,7 @@ describeDb('scope isolation under the application role [PG_TEST_URL required]', 
     counting.on('acquire', () => {
       queries += 1;
     });
-    const db = drizzle(counting);
+    const db = drizzle({ client: counting });
     for (const bad of ['', '   ', 'not-a-uuid', `${PROJECT.a}\0`]) {
       const error = await rejectionOf(withScope(db, scope, bad, async () => undefined));
       expect(String(error)).toContain('scope value app.project_id');
@@ -487,11 +487,11 @@ describeDb('scope isolation under the application role [PG_TEST_URL required]', 
       try {
         const before = await connectionSettings(pool);
         expect(before).toMatchObject(ON_CONNECT);
-        await run(drizzle(pool));
+        await run(drizzle({ client: pool }));
         // The same connection (pid), the connect parameters are in place; the own app.flavor is erased by the cleanup.
         expect(await connectionSettings(pool)).toEqual({ ...before, flavor: '' });
         // The second work on the same connection: the baseline is the snapshot of the first checkout, not of the previous cleanup.
-        await run(drizzle(pool));
+        await run(drizzle({ client: pool }));
         expect(await connectionSettings(pool)).toEqual({ ...before, flavor: '' });
       } finally {
         await pool.end();
@@ -504,7 +504,7 @@ describeDb('scope isolation under the application role [PG_TEST_URL required]', 
     try {
       const before = await connectionSettings(pool);
       expect(before).toMatchObject(ON_CONNECT);
-      await withScope(drizzle(pool), scope, PROJECT.a, async () => undefined, {
+      await withScope(drizzle({ client: pool }), scope, PROJECT.a, async () => undefined, {
         sessionBaseline: SESSION_BASELINE.defaults,
       });
       expect(await connectionSettings(pool)).toEqual({
@@ -539,7 +539,7 @@ describeDb('scope isolation under the application role [PG_TEST_URL required]', 
         application_name: 'scope-service',
         statement_timeout: '7s',
       });
-      await withScope(drizzle(started), scope, PROJECT.a, async () => undefined);
+      await withScope(drizzle({ client: started }), scope, PROJECT.a, async () => undefined);
       expect(await connectionSettings(started)).toEqual(before);
     } finally {
       await started.end();
@@ -547,7 +547,7 @@ describeDb('scope isolation under the application role [PG_TEST_URL required]', 
   });
 
   it('a temporary table and a WITH HOLD cursor of the work of scope A do not go to the work of scope B on the same connection', async () => {
-    const single = drizzle(database.pool('app', 1));
+    const single = drizzle({ client: database.pool('app', 1) });
     await withScope(single, scope, PROJECT.a, async (_tx, client) => {
       await client.query('CREATE TEMP TABLE staging (body text)');
       await client.query('INSERT INTO staging SELECT body FROM items');
@@ -574,7 +574,7 @@ describeDb('scope isolation under the application role [PG_TEST_URL required]', 
   it('a query deferred by the work is refused after the work returned: neither a write nor a session context passes the check', async () => {
     const single = database.pool('app', 1);
     let late: Promise<unknown> = Promise.resolve();
-    await withScope(drizzle(single), scope, PROJECT.a, async (_tx, client) => {
+    await withScope(drizzle({ client: single }), scope, PROJECT.a, async (_tx, client) => {
       setImmediate(() => {
         late = Promise.resolve().then(() =>
           Promise.all([
@@ -593,7 +593,7 @@ describeDb('scope isolation under the application role [PG_TEST_URL required]', 
   it('under transactionPooler a session set_config bypassing the text filter (EXECUTE in DO) does not stay for a neighbour', async () => {
     const single = database.pool('app', 1);
     const inWork = await withScope(
-      drizzle(single),
+      drizzle({ client: single }),
       scope,
       PROJECT.a,
       async (_tx, client) => {
@@ -655,7 +655,7 @@ describeDb('an empty text scope does not match "not set" [PG_TEST_URL required]'
   it('before and after a transaction with a context a query without context does not see the row with an empty scope', async () => {
     const single = database.pool('app', 1);
     expect(await bodiesOf(single, 'labels')).toEqual([]);
-    const inside = await withScope(drizzle(single), scope, 'x', async (_tx, client) =>
+    const inside = await withScope(drizzle({ client: single }), scope, 'x', async (_tx, client) =>
       bodies(client, 'labels'),
     );
     expect(inside).toEqual(['x.1']);
