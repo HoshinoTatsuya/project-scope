@@ -18,16 +18,16 @@ import type { ProjectScope } from '../types/project-scope.type';
 import type { ScopeColumnType } from '../types/scope-column-type.type';
 import { assertScopeReady } from './assert-scope-ready';
 
-/** SQLSTATE отказа Postgres. */
+/** The SQLSTATE of a Postgres refusal. */
 const sqlStateOf = (error: unknown): string | undefined => (error as { code?: string }).code;
 
 /**
- * Изоляция зависит от ВСЕХ отношений и связей с данными области, а не от
- * списка: каждый тест строит обход, которого нет в `scope.tables`, и
- * показывает, что проверка на старте его называет. Всё — под ролью приложения
- * без суперправ и BYPASSRLS, она же владелец таблиц.
+ * Isolation depends on ALL relations and links with the scope data, not on the
+ * list: each test builds a bypass that is not in `scope.tables` and
+ * shows that the startup check names it. Everything runs under the application role
+ * without superuser rights and BYPASSRLS, which is also the table owner.
  */
-describeDb('assertScopeReady: один проход по каталогу [нужен PG_TEST_URL]', () => {
+describeDb('assertScopeReady: one pass over the catalog [PG_TEST_URL required]', () => {
   let database: ScopeTestDatabase;
 
   beforeAll(async () => {
@@ -36,7 +36,7 @@ describeDb('assertScopeReady: один проход по каталогу [ну�
   afterAll(async () => {
     await database?.drop();
   });
-  // Каждый тест — с пустой базы: проверка судит весь каталог.
+  // Each test starts from an empty database: the check judges the whole catalog.
   afterEach(async () => {
     await database.admin.query(`DROP OWNED BY ${database.roles.app}`);
   });
@@ -53,27 +53,27 @@ describeDb('assertScopeReady: один проход по каталогу [ну�
       maintenanceRole: database.roles.maintenance,
     });
 
-  it('контроль: таблицы области из scopePolicySql — готово', async () => {
+  it('control: the scope tables from scopePolicySql — ready', async () => {
     const scope = scopeOf();
     await createScopeTables(database, scope);
     expect(await problemsOf(database.app, scope)).toBe('ready');
   });
 
-  it('таблица с колонкой области, созданная мимо списка (DO $$ … EXECUTE), — unlisted-table; без доступа роли — не судится', async () => {
+  it('a table with the scope column created bypassing the list (DO $$ … EXECUTE) — unlisted-table; without access of the role — not judged', async () => {
     const scope = scopeOf();
     await createScopeTables(database, scope);
     await database.app.query(
       `DO $$ BEGIN EXECUTE 'CREATE TABLE leak (id serial, project_id uuid NOT NULL, body text NOT NULL)'; END $$`,
     );
     await withScope(database.appDb, scope, PROJECT.a, (_tx, client) =>
-      client.query(`INSERT INTO leak (project_id, body) VALUES ($1, 'секрет A')`, [PROJECT.a]),
+      client.query(`INSERT INTO leak (project_id, body) VALUES ($1, 'secret A')`, [PROJECT.a]),
     );
-    // Утечка настоящая: область B читает строку A.
+    // The leak is real: scope B reads a row of A.
     expect(
       await withScope(database.appDb, scope, PROJECT.b, async (_tx, client) =>
         (await client.query<{ body: string }>('SELECT body FROM leak')).rows.map((row) => row.body),
       ),
-    ).toEqual(['секрет A']);
+    ).toEqual(['secret A']);
     await database.admin.query('CREATE TABLE hidden (project_id uuid)');
     try {
       expect(await problemsOf(database.app, scope)).toEqual([[SCOPE_PROBLEM.unlistedTable, 'leak']]);
@@ -82,7 +82,7 @@ describeDb('assertScopeReady: один проход по каталогу [ну�
     }
   });
 
-  it('материализованное представление над данными области — materialized-view: REFRESH в области A выносит её строки всем', async () => {
+  it('a materialized view over scope data — materialized-view: REFRESH in scope A carries its rows out to everyone', async () => {
     const scope = scopeOf();
     await createScopeTables(database, scope);
     await database.app.query(`
@@ -93,7 +93,7 @@ describeDb('assertScopeReady: один проход по каталогу [ну�
       client.query('REFRESH MATERIALIZED VIEW items_mv'),
     );
     expect(await bodiesOf(database.app, 'items_mv')).toEqual(['a.1', 'a.2']);
-    // Чужое представление без права роли приложения на чтение ей ничего не выносит.
+    // A foreign view without a read privilege of the application role carries nothing out to it.
     await database.admin.query('CREATE MATERIALIZED VIEW admin_mv AS SELECT * FROM items');
     try {
       expect(await problemsOf(database.app, scope)).toEqual([
@@ -105,10 +105,10 @@ describeDb('assertScopeReady: один проход по каталогу [ну�
     }
   });
 
-  it('представление чужого владельца без security_invoker — view-not-invoker; с ним — нет; цепочка представлений судится целиком', async () => {
+  it('a view of another owner without security_invoker — view-not-invoker; with it — not; a chain of views is judged as a whole', async () => {
     const scope = scopeOf();
     await createScopeTables(database, scope);
-    // Владелец — суперпользователь (миграции под ним): политики применяются к нему, то есть ни одна.
+    // The owner is the superuser (the migrations run under it): the policies are applied to it, that is none of them.
     await database.admin.query(`
       CREATE VIEW v_owner AS SELECT * FROM items;
       CREATE VIEW v_invoker WITH (security_invoker = on) AS SELECT * FROM items;
@@ -126,7 +126,7 @@ describeDb('assertScopeReady: один проход по каталогу [ну�
     }
   });
 
-  it('внешний ключ между таблицами области без пары колонок — foreign-key-across-scopes; с парой — готово и каскад не трогает чужую область', async () => {
+  it('a foreign key between scope tables without a pair of columns — foreign-key-across-scopes; with a pair — ready and the cascade does not touch another scope', async () => {
     const scope = scopeOf(['parents', 'children']);
     await database.app.query(`
       CREATE TABLE parents (id serial PRIMARY KEY, project_id uuid NOT NULL, body text NOT NULL);
@@ -158,7 +158,7 @@ describeDb('assertScopeReady: один проход по каталогу [ну�
       `INSERT INTO children (project_id, parent_id, body) VALUES ($1, 1000, 'child B')`,
       [PROJECT.b],
     );
-    // Область B не отличит «строка A есть» от «строки нет»: оба — нарушение ключа.
+    // Scope B cannot tell "a row of A exists" from "there is no row": both are a key violation.
     const insertChild = (parent: number) =>
       rejectionOf(
         withScope(database.appDb, scope, PROJECT.b, (_tx, client) =>
@@ -175,7 +175,7 @@ describeDb('assertScopeReady: один проход по каталогу [ну�
     expect(await bodiesOf(database.admin, 'children')).toEqual(['child B']);
   });
 
-  it('право TRUNCATE: scopePolicySql отзывает его у владельца, TRUNCATE в области — отказ сервера; роль с GRANT ALL — truncate-privilege', async () => {
+  it('the TRUNCATE privilege: scopePolicySql revokes it from the owner, TRUNCATE in a scope is a server refusal; a role with GRANT ALL — truncate-privilege', async () => {
     const scope = scopeOf();
     await createScopeTables(database, scope);
     const refused = await rejectionOf(
@@ -188,7 +188,7 @@ describeDb('assertScopeReady: один проход по каталогу [ну�
     expect(await problemsOf(database.reader, scope)).toEqual([[SCOPE_PROBLEM.truncatePrivilege, 'notes']]);
   });
 
-  it('роль входа (session_user) с BYPASSRLS под ролью приложения (ALTER ROLE … SET role) — отказ', async () => {
+  it('a login role (session_user) with BYPASSRLS under the application role (ALTER ROLE … SET role) — a refusal', async () => {
     const scope = scopeOf();
     await createScopeTables(database, scope);
     const login = await database.extraRole('login', 'NOSUPERUSER BYPASSRLS');
@@ -199,7 +199,7 @@ describeDb('assertScopeReady: один проход по каталогу [ну�
     );
     expect(rows[0]).toEqual({ current: database.roles.app, session: login.role });
     expect(await problemsOf(login.pool, scope)).toEqual([[SCOPE_PROBLEM.bypassRls, null]]);
-    // Политика на роль, в которую входит только роль входа, — тоже на сессию: SET ROLE NONE её включает.
+    // A policy for a role that only the login role is a member of applies to the session too: SET ROLE NONE enables it.
     const reports = await database.extraRole('reports');
     await database.admin.query(`GRANT ${reports.role} TO ${login.role}`);
     await database.app.query(`CREATE POLICY reports_all ON items TO ${reports.role} USING (true)`);
@@ -210,7 +210,7 @@ describeDb('assertScopeReady: один проход по каталогу [ну�
     expect(await problemsOf(database.app, scope)).toBe('ready');
   });
 
-  it('членство во встроенных ролях доступа к программам и файлам сервера — escalation', async () => {
+  it('membership in the built-in roles of access to server programs and files — escalation', async () => {
     const scope = scopeOf();
     await createScopeTables(database, scope);
     for (const builtin of ['pg_execute_server_program', 'pg_read_server_files', 'pg_write_server_files']) {
@@ -223,7 +223,7 @@ describeDb('assertScopeReady: один проход по каталогу [ну�
     }
   });
 
-  it('колонка области text с недетерминированной колацией — nondeterministic-collation', async () => {
+  it('a text scope column with a nondeterministic collation — nondeterministic-collation', async () => {
     const scope = scopeOf(['tenants_data'], SCOPE_COLUMN_TYPE.text);
     await database.app.query(`
       CREATE COLLATION ci (provider = icu, locale = 'und-u-ks-level2', deterministic = false);
@@ -231,7 +231,7 @@ describeDb('assertScopeReady: один проход по каталогу [ну�
       ${scopePolicySql(scope)}
     `);
     await database.admin.query(
-      `INSERT INTO tenants_data (project_id, body) VALUES ('acme', 'acme'), ('ACME', 'ACME — другая область')`,
+      `INSERT INTO tenants_data (project_id, body) VALUES ('acme', 'acme'), ('ACME', 'ACME — another scope')`,
     );
     expect(
       await withScope(
@@ -247,7 +247,7 @@ describeDb('assertScopeReady: один проход по каталогу [ну�
     ]);
   });
 
-  it('наследник таблицы области (INHERITS) без своей защиты — отказ по наследнику; с защитой — готово', async () => {
+  it('a child of a scope table (INHERITS) without its own protection — a refusal for the child; with protection — ready', async () => {
     const scope = scopeOf();
     await createScopeTables(database, scope);
     await database.app.query('CREATE TABLE items_child () INHERITS (items)');
@@ -260,7 +260,7 @@ describeDb('assertScopeReady: один проход по каталогу [ну�
     expect(await problemsOf(database.app, scope)).toBe('ready');
   });
 
-  it('правило на данных области — rewrite-rule', async () => {
+  it('a rule on scope data — rewrite-rule', async () => {
     const scope = scopeOf();
     await createScopeTables(database, scope);
     await database.app.query(
@@ -269,7 +269,7 @@ describeDb('assertScopeReady: один проход по каталогу [ну�
     expect(await problemsOf(database.app, scope)).toEqual([[SCOPE_PROBLEM.rewriteRule, 'sink']]);
   });
 
-  it('политика сквозного доступа прежней формы (USING true) — policy-mismatch', async () => {
+  it('a cross-scope access policy of the previous form (USING true) — policy-mismatch', async () => {
     const scope = scopeOf();
     const predicate = maintenancePredicateSql(scope);
     await createScopeTables(database, scope, scopePolicySql(scope).replaceAll(predicate, 'true'));
@@ -279,7 +279,7 @@ describeDb('assertScopeReady: один проход по каталогу [ну�
     ]);
   });
 
-  it('пул только для чтения — готово; эталон с другого пула (canonicalFrom) — готово и без права TEMP', async () => {
+  it('a read-only pool — ready; the reference from another pool (canonicalFrom) — ready even without the TEMP privilege', async () => {
     const scope = scopeOf();
     await createScopeTables(database, scope);
     const readOnly = new Pool({
@@ -313,19 +313,19 @@ describeDb('assertScopeReady: один проход по каталогу [ну�
     }
   });
 
-  it('проверка не уложилась в timeoutMs — отказ undetermined, соединение проверки уничтожено, а не оставлено занятым', async () => {
+  it('the check did not fit into timeoutMs — an undetermined refusal, the check connection is destroyed rather than left busy', async () => {
     const scope = scopeOf();
     await createScopeTables(database, scope);
-    // Пул занят: соединение, выданное уже после потолка, уничтожается сразу.
+    // The pool is busy: a connection handed out after the ceiling is destroyed right away.
     const busy = database.pool('app', 1);
     const held = await busy.connect();
     expect(await problemsOf(busy, scope, { timeoutMs: 200 })).toEqual([[SCOPE_PROBLEM.undetermined, null]]);
     held.release();
-    // Следующий возврат соединения — то, что пул выдал проверке после потолка: с ошибкой, то есть уничтожено.
+    // The next return of a connection is the one the pool handed to the check after the ceiling: with an error, that is destroyed.
     const lateRelease = await new Promise((resolve) => busy.once('release', resolve));
     expect(lateRelease).toBeInstanceOf(Error);
     expect(await problemsOf(busy, scope)).toBe('ready');
-    // Запрос проверки висит на блокировке каталога: по потолку соединение уничтожается посреди запроса.
+    // The check query hangs on a catalog lock: at the ceiling the connection is destroyed in the middle of the query.
     const stuck = database.pool('app', 1);
     const locker = await database.admin.connect();
     try {
@@ -342,7 +342,7 @@ describeDb('assertScopeReady: один проход по каталогу [ну�
     await expect(assertScopeReady(busy, scope, { timeoutMs: 0 })).rejects.toThrow('timeoutMs');
   });
 
-  it('совпавшие имена политик двух областей на одной таблице — отказ сервера при миграции, а не тихая подмена', async () => {
+  it('coinciding policy names of two scopes on one table — a server refusal at migration, not a silent substitution', async () => {
     const first = defineProjectScope({
       setting: 'app.a_b',
       column: 'project_id',

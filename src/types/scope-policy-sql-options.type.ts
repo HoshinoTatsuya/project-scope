@@ -1,8 +1,8 @@
 export interface ScopePolicySqlOptions {
   /**
-   * Каким таблицам (по умолчанию — всем таблицам области). Имена вне списка
-   * области допускаются — для секций секционированной таблицы области: запрос
-   * прямо к секции проходит её собственные политики, а не родителя.
+   * Which tables (by default all scope tables). Names outside the scope
+   * list are allowed — for partitions of a partitioned scope table: a query
+   * directly to a partition passes the partition's own policies, not the parent's.
    */
   readonly tables?: readonly string[];
 }

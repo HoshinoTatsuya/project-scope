@@ -2,7 +2,7 @@ import type { PoolClient } from 'pg';
 
 import type { RuleFacts } from '../types/rule-facts.type';
 
-/** Правила (кроме `_RETURN` представлений) на отношениях `oids` или ссылающиеся на них. */
+/** Rules (except the `_RETURN` of views) on the relations `oids` or referencing them. */
 export async function ruleFacts(client: PoolClient, oids: readonly string[]): Promise<RuleFacts[]> {
   const { rows } = await client.query<RuleFacts>(
     `SELECT DISTINCT r.rulename::text AS name, r.ev_class::regclass::text AS relation

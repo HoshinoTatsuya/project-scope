@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Postgres и PgBouncer в transaction mode перед ним (docker): адрес суперпользователя
-# Postgres напрямую — в PG_TEST_URL, через пулер — в PG_POOLER_URL, затем переданная
-# команда. Стенд проверки: пулер проверяет пароли ролей запросом к pg_shadow (auth_query
-# под суперпользователем стенда), сервер доверяет соединениям сети стенда (trust); у
-# пулера одно серверное соединение на базу и роль — соседи делят его по очереди.
+# Postgres and PgBouncer in transaction mode in front of it (docker): the superuser address of
+# Postgres directly goes to PG_TEST_URL, through the pooler to PG_POOLER_URL, then the given
+# command runs. A test stand: the pooler checks role passwords with a query to pg_shadow (auth_query
+# under the stand superuser), the server trusts connections from the stand network (trust); the
+# pooler has one server connection per database and role — neighbours share it in turn.
 set -euo pipefail
 IMAGE="${PG_TEST_IMAGE:-postgres:17-alpine}"
 POOLER_IMAGE="${PG_POOLER_IMAGE:-edoburu/pgbouncer:latest}"
@@ -32,7 +32,7 @@ for _ in $(seq 1 120); do
   fi
   sleep 0.5
 done
-docker exec "${PG}" psql -h 127.0.0.1 -U test -d postgres -tAc 'select 1' | grep -q 1 || { echo "postgres не поднялся" >&2; exit 1; }
+docker exec "${PG}" psql -h 127.0.0.1 -U test -d postgres -tAc 'select 1' | grep -q 1 || { echo "postgres did not start" >&2; exit 1; }
 cat >"${CONFIG}/pgbouncer.ini" <<INI
 [databases]
 * = host=${PG} port=5432

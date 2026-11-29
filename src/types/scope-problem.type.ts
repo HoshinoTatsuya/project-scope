@@ -1,9 +1,9 @@
 import type { ScopeProblemCode } from './scope-problem-code.type';
 
-/** Одна причина, по которой изоляция области не готова. */
+/** One reason why the scope isolation is not ready. */
 export interface ScopeProblem {
   readonly code: ScopeProblemCode;
-  /** Таблица (или `таблица/секция`), к которой относится причина; null — к роли или сессии. */
+  /** The table (or `table/partition`) the reason concerns; null means the role or the session. */
   readonly table: string | null;
   readonly detail: string;
 }

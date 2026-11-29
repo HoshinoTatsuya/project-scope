@@ -9,7 +9,7 @@ import { scopePgPolicies } from './scope-pg-policies';
 const dialect = new PgDialect();
 
 describe('scopePgPolicies', () => {
-  it('та же политика, что scopePolicySql: ALL, PERMISSIVE, PUBLIC, одно выражение в USING и WITH CHECK', () => {
+  it('the same policy as scopePolicySql: ALL, PERMISSIVE, PUBLIC, one expression in USING and WITH CHECK', () => {
     const scope = defineProjectScope({
       setting: 'app.project_id',
       column: 'project_id',
@@ -45,7 +45,7 @@ describe('scopePgPolicies', () => {
     ]);
   });
 
-  it('без роли сквозного доступа — одна политика', () => {
+  it('without a cross-scope access role — one policy', () => {
     const scope = defineProjectScope({
       setting: 'app.tenant',
       column: 'tenant',

@@ -2,23 +2,23 @@ import type { ScopeColumnType } from './scope-column-type.type';
 
 export interface ProjectScopeOptions<C extends ScopeColumnType = ScopeColumnType> {
   /**
-   * Параметр Postgres, в котором транзакция несёт значение области:
-   * `префикс.имя` в нижнем регистре (`app.project_id`).
+   * The Postgres parameter in which the transaction carries the scope value:
+   * `prefix.name` in lower case (`app.project_id`).
    */
   readonly setting: string;
-  /** Колонка области в каждой таблице списка (`project_id`, `tenant_id`). */
+  /** The scope column in each table of the list (`project_id`, `tenant_id`). */
   readonly column: string;
   readonly columnType: C;
   /**
-   * Таблицы области: `имя` (схема public) или `схема.имя`, нижний регистр.
-   * Пустой список — отказ: «защищать нечего» неотличимо от забытой настройки.
+   * The scope tables: `name` (the public schema) or `schema.name`, lower case.
+   * An empty list is a refusal: "nothing to protect" is indistinguishable from a forgotten setting.
    */
   readonly tables: readonly string[];
   /**
-   * Роль сквозного доступа для обслуживающих задач (`withCrossScope`): её
-   * политика видит все строки. Отдельная роль со своим входом, а не флаг в
-   * запросе — роль приложения в неё входить не должна (проверяет
-   * `assertScopeReady`). Не задана — сквозного доступа нет вовсе.
+   * The cross-scope access role for maintenance tasks (`withCrossScope`): its
+   * policy sees all rows. A separate role with its own login, not a flag in the
+   * query — the application role must not be a member of it (checked by
+   * `assertScopeReady`). Not set means there is no cross-scope access at all.
    */
   readonly maintenanceRole?: string;
 }

@@ -7,18 +7,18 @@ import type { CanonicalPolicy } from '../types/canonical-policy.type';
 import type { ProjectScope } from '../types/project-scope.type';
 
 /**
- * Эталон выражений политик — от САМОГО сервера: те же политики создаются на
- * временной таблице в откатываемой транзакции, и `pg_get_expr` печатает их так
- * же, как политики настоящей таблицы. Сравнивать с текстом из пакета нельзя:
- * сервер переписывает выражение (приведения, скобки), и сравнение строк
- * зависело бы от версии Postgres.
+ * The reference of the policy expressions comes from the server ITSELF: the same policies are created on
+ * a temporary table in a rolled back transaction, and `pg_get_expr` prints them the same
+ * way as the policies of the real table. Comparing with the text from the package is not possible:
+ * the server rewrites the expression (casts, parentheses), and a string comparison
+ * would depend on the Postgres version.
  *
- * Транзакция — `READ WRITE` явно: пул с `default_transaction_read_only = on`
- * (роль или база только для чтения) эталон строит. Реплика в восстановлении
- * не пишет вовсе — для неё эталон берётся с пула основного (`canonicalFrom`).
- * Нужно право TEMP на базу (по умолчанию у PUBLIC). Не вышло — исключение, и
- * вызывающий превращает его в отказ «не смог определить». Соединение, на
- * котором откат не прошёл, помечается `broken`: в пул его не возвращают.
+ * The transaction is `READ WRITE` explicitly: a pool with `default_transaction_read_only = on`
+ * (a read-only role or database) builds the reference. A replica in recovery
+ * does not write at all — for it the reference is taken from the primary's pool (`canonicalFrom`).
+ * The TEMP privilege on the database is needed (PUBLIC has it by default). If it fails, it is an exception, and
+ * the caller turns it into a "could not determine" refusal. A connection on
+ * which the rollback failed is marked `broken`: it is not returned to the pool.
  */
 export async function canonicalPolicy(
   client: PoolClient,
@@ -53,7 +53,7 @@ export async function canonicalPolicy(
       typeof maintenance.with_check !== 'string'
     ) {
       throw new Error(
-        `эталонные политики прочитались не двумя строками с обоими выражениями (${rows.length})`,
+        `the reference policies were not read as two rows with both expressions (${rows.length})`,
       );
     }
     canonical = {

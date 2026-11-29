@@ -1,24 +1,24 @@
 import type { ScopeTransactionOptions } from '../types/scope-transaction-options.type';
 
 /**
- * Уборка соединения после транзакции области: `resetSession` pg-runtime
- * (`DISCARD TEMP`, `CLOSE ALL`, `RESET ALL`…, затем — восстановление базовой
- * линии). Временная таблица, курсор WITH HOLD или параметр сессии из работы
- * области A иначе достались бы следующему владельцу соединения — работе
- * области B.
+ * Cleanup of the connection after a scope transaction: the pg-runtime `resetSession`
+ * (`DISCARD TEMP`, `CLOSE ALL`, `RESET ALL`…, then restoring the
+ * baseline). A temporary table, a WITH HOLD cursor or a session parameter from the work of
+ * scope A would otherwise go to the next owner of the connection — the work of
+ * scope B.
  *
- * `sessionBaseline` пакет не задаёт: по умолчанию (pg-runtime ≥ 0.7.0,
- * `connect`) соединение возвращается к состоянию, в котором пришло в первую
- * транзакцию с уборкой, — параметры `pool.on('connect')` остаются; `defaults`
- * от вызывающего проходит как есть. Изоляцию держит снятие состояния работы,
- * одинаковое при обеих базовых линиях; свои параметры (`app.*`, в том числе
- * параметры области) в базовую линию не попадают — Postgres их не показывает.
+ * The package does not set `sessionBaseline`: by default (pg-runtime ≥ 0.7.0,
+ * `connect`) the connection returns to the state in which it came into the first
+ * transaction with cleanup — the parameters of `pool.on('connect')` stay; `defaults`
+ * from the caller pass as is. Isolation is held by removing the work's state,
+ * which is the same with both baselines; own parameters (`app.*`, including
+ * the scope parameters) do not get into the baseline — Postgres does not show them.
  *
- * Без пулера — всегда; `resetSession: false` — отказ: выключить уборку значит
- * отдать состояние одной области другой. Под пулером в transaction mode уборка
- * после COMMIT ушла бы на чужое серверное соединение (pg-runtime отказывает) —
- * там сессионные команды работы отсекает сам pg-runtime, а временные таблицы
- * обязаны быть `ON COMMIT DROP` (ограничение названо в README).
+ * Without a pooler — always; `resetSession: false` is a refusal: turning off the cleanup means
+ * handing the state of one scope to another. Under a transaction-mode pooler the cleanup
+ * after COMMIT would go to someone else's server connection (pg-runtime refuses) —
+ * there the session commands of the work are cut off by pg-runtime itself, and temporary tables
+ * must be `ON COMMIT DROP` (the limitation is named in the README).
  */
 export function sessionReset(
   caller: string,
@@ -27,10 +27,10 @@ export function sessionReset(
   if (options.transactionPooler === true) {
     return {};
   }
-  // Типы `false` не пропускают; вызов из JS или через приведение типов — отказ здесь.
+  // The types do not let `false` through; a call from JS or through a type cast is refused here.
   if ((options.resetSession as boolean | undefined) === false) {
     throw new Error(
-      `${caller}: resetSession: false — состояние сессии (временные таблицы, курсоры) из работы одной области досталось бы другой`,
+      `${caller}: resetSession: false — the session state (temporary tables, cursors) of one scope's work would go to another`,
     );
   }
   return { resetSession: true };

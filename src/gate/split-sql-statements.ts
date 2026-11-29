@@ -1,31 +1,31 @@
 import type { SqlStatement } from '../types/sql-statement.type';
 
 /**
- * Операторы SQL-текста по `;` верхнего уровня. Комментарии (`--` и вложенные
- * `/* *\/`) вырезаются — закомментированный `ENABLE ROW LEVEL SECURITY` не
- * включает ничего; в `masked` строки становятся `''`, а тела `$$…$$` —
- * `$body$`, чтобы `;` и слова внутри них не читались операторами. Пробелы
- * сведены к одному.
+ * The statements of an SQL text by top-level `;`. Comments (`--` and nested
+ * `/* *\/`) are cut out — a commented out `ENABLE ROW LEVEL SECURITY`
+ * enables nothing; in `masked` strings become `''`, and `$$…$$` bodies become
+ * `$body$`, so that `;` and words inside them are not read as statements. Spaces
+ * are reduced to one.
  *
- * Тело `BEGIN ATOMIC … END` функции и процедуры (SQL-стандарт, Postgres 14+)
- * — часть своего оператора: `;` внутри него оператор не заканчивают. Правило
- * — как у psql, но тело открывает пара слов `BEGIN ATOMIC`, а не любое `BEGIN`
- * (функция с именем `begin` у psql склеивала бы оператор с остатком файла): в
- * операторе, начатом `CREATE [OR REPLACE] FUNCTION | PROCEDURE`, вне скобок
- * `BEGIN ATOMIC` открывает тело, `CASE` внутри тела — блок до своего `END`,
- * `END` закрывает. Иначе тело делилось бы на куски: оператор `CREATE FUNCTION`
- * нёс бы только первый оператор тела, и таблица области во втором для разбора
- * не существовала бы.
+ * The `BEGIN ATOMIC … END` body of a function and a procedure (the SQL standard, Postgres 14+)
+ * is part of its statement: `;` inside it does not end the statement. The rule
+ * is as in psql, but the body is opened by the pair of words `BEGIN ATOMIC`, not by any `BEGIN`
+ * (a function named `begin` would make psql glue the statement to the rest of the file): in
+ * a statement started with `CREATE [OR REPLACE] FUNCTION | PROCEDURE`, outside parentheses
+ * `BEGIN ATOMIC` opens the body, `CASE` inside the body is a block up to its `END`,
+ * `END` closes it. Otherwise the body would be split into pieces: the `CREATE FUNCTION` statement
+ * would carry only the first statement of the body, and a scope table in the second would not
+ * exist for the parser.
  *
- * Незакрытая строка, идентификатор, тело или комментарий — исключение:
- * разбор, не понявший текст, не отвечает «операторов нет».
+ * An unclosed string, identifier, body or comment is an exception:
+ * a parser that did not understand the text does not answer "no statements".
  */
 export function splitSqlStatements(sql: string): SqlStatement[] {
   const identifierChar = /[\p{L}\p{N}_$]/u;
   const statements: SqlStatement[] = [];
   let text = '';
   let masked = '';
-  // Начало оператора (первые слова) и глубина скобок и блоков BEGIN … END его тела.
+  // The start of the statement (the first words) and the depth of parentheses and BEGIN … END blocks of its body.
   let leading: string[] = [];
   let previous = '';
   let parens = 0;
@@ -42,7 +42,7 @@ export function splitSqlStatements(sql: string): SqlStatement[] {
     parens = 0;
     blocks = 0;
   };
-  /** Оператор начат `CREATE [OR REPLACE] FUNCTION | PROCEDURE`. */
+  /** The statement is started with `CREATE [OR REPLACE] FUNCTION | PROCEDURE`. */
   const routine = (): boolean => {
     const [first, second, third, fourth] = leading;
     const kind = (word: string | undefined): boolean => word === 'function' || word === 'procedure';
@@ -52,7 +52,7 @@ export function splitSqlStatements(sql: string): SqlStatement[] {
     let index = from;
     for (;;) {
       if (index >= sql.length) {
-        throw new Error(`незакрытый литерал ${quote}…`);
+        throw new Error(`unclosed literal ${quote}…`);
       }
       if (backslash && sql[index] === '\\') {
         index += 2;
@@ -89,7 +89,7 @@ export function splitSqlStatements(sql: string): SqlStatement[] {
         }
       }
       if (depth > 0) {
-        throw new Error('незакрытый комментарий /*');
+        throw new Error('unclosed comment /*');
       }
       index = cursor;
       text += ' ';
@@ -114,7 +114,7 @@ export function splitSqlStatements(sql: string): SqlStatement[] {
       } else {
         const end = sql.indexOf(tag, index + tag.length);
         if (end === -1) {
-          throw new Error(`незакрытое тело ${tag}`);
+          throw new Error(`unclosed body ${tag}`);
         }
         text += sql.slice(index, end + tag.length);
         masked += '$body$';
@@ -155,7 +155,7 @@ export function splitSqlStatements(sql: string): SqlStatement[] {
     }
   }
   if (blocks > 0) {
-    throw new Error('незакрытое тело BEGIN ATOMIC … END');
+    throw new Error('unclosed BEGIN ATOMIC … END body');
   }
   flush();
   return statements;

@@ -11,11 +11,11 @@ import { roleProblems } from './role-problems';
 import { undeterminedProblem } from './undetermined-problem';
 
 /**
- * Причины проверки на одном соединении пула (`acquire`/`release` — от
- * `assertScopeReady`, который держит потолок времени): роли сессии вне
- * транзакции, эталон политик, проход по каталогу, код с правами владельца и
- * сопоставления пользователей (`ownerRightsProblems`). Каждый шаг, который не
- * выполнился, — `undetermined`, остальные шаги всё равно идут.
+ * The check reasons on one pool connection (`acquire`/`release` come from
+ * `assertScopeReady`, which holds the time ceiling): the session roles outside
+ * a transaction, the policy reference, the pass over the catalog, the code with owner rights and
+ * the user mappings (`ownerRightsProblems`). Each step that did not
+ * run is `undetermined`, the other steps still go.
  */
 export async function collectProblems(
   pool: Pool,
@@ -29,24 +29,24 @@ export async function collectProblems(
   try {
     client = await acquire(pool);
   } catch (error) {
-    return [undeterminedProblem(null, 'соединение пула', error)];
+    return [undeterminedProblem(null, 'pool connection', error)];
   }
   let broken: Error | undefined;
   try {
     try {
       problems.push(...(await roleProblems(client, scope)));
     } catch (error) {
-      problems.push(undeterminedProblem(null, 'роль и сессия', error));
+      problems.push(undeterminedProblem(null, 'role and session', error));
     }
     let canonical: CanonicalPolicy | undefined;
     let reference: PoolClient | undefined = client;
-    // Тот же пул — то же соединение: второе ждало бы освобождения первого (пул из одного соединения).
+    // The same pool means the same connection: the second one would wait for the first to be released (a pool of one connection).
     if (options.canonicalFrom !== undefined && options.canonicalFrom !== pool) {
       try {
         reference = await acquire(options.canonicalFrom);
       } catch (error) {
         reference = undefined;
-        problems.push(undeterminedProblem(null, 'соединение canonicalFrom', error));
+        problems.push(undeterminedProblem(null, 'canonicalFrom connection', error));
       }
     }
     if (reference !== undefined) {
@@ -55,7 +55,7 @@ export async function collectProblems(
         problems.push(
           undeterminedProblem(
             null,
-            'эталон политики (нужно право TEMP на базу и запись; для реплики — canonicalFrom)',
+            'policy reference (the TEMP privilege on the database and writing are needed; for a replica — canonicalFrom)',
             built.error,
           ),
         );
@@ -71,17 +71,15 @@ export async function collectProblems(
       try {
         problems.push(...(await catalogProblems(client, scope, canonical)));
       } catch (error) {
-        problems.push(undeterminedProblem(null, 'каталог', error));
+        problems.push(undeterminedProblem(null, 'catalog', error));
       }
       try {
         problems.push(...(await ownerRightsProblems(client, scope)));
       } catch (error) {
-        problems.push(
-          undeterminedProblem(null, 'функции с правами владельца и сопоставления пользователей', error),
-        );
+        problems.push(undeterminedProblem(null, 'functions with owner rights and user mappings', error));
       }
     } else {
-      problems.push(undeterminedProblem(null, 'каталог', broken));
+      problems.push(undeterminedProblem(null, 'catalog', broken));
     }
   } finally {
     release(client, broken);

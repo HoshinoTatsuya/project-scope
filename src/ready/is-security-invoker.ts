@@ -1,7 +1,7 @@
 /**
- * Значение `security_invoker` из параметров представления — истина ли оно так,
- * как его понимает сервер (`parse_bool`: true/on/yes/1 и однозначные префиксы
- * true и yes, без учёта регистра). Пусто — параметр не задан, то есть ложь.
+ * The value of `security_invoker` from the view parameters — whether it is true the way
+ * the server understands it (`parse_bool`: true/on/yes/1 and unambiguous prefixes of
+ * true and yes, case-insensitive). Empty means the parameter is not set, that is false.
  */
 export function isSecurityInvoker(value: string): boolean {
   return /^(?:t|tr|tru|true|y|ye|yes|on|1)$/i.test(value.trim());

@@ -9,19 +9,19 @@ import { collectProblems } from './collect-problems';
 import { undeterminedProblem } from './undetermined-problem';
 
 /**
- * Проверка на старте: изоляция области ДЕЙСТВУЕТ для роли этого пула. Отказ —
- * `ScopeNotReadyError` с перечнем ВСЕХ причин (`SCOPE_PROBLEM`), а не первой:
- * - роли сессии (`current_user` и `session_user`): не суперпользователь, без
- *   BYPASSRLS, не входит в роль с ними, во встроенные роли доступа к файлам и
- *   программам сервера и в роль сквозного доступа; контекст вне транзакции пуст;
- * - один проход по каталогу — всё, что касается данных области
- *   (`catalogProblems`): таблицы списка с секциями и наследниками, таблицы с
- *   колонкой области вне списка, представления и материализованные
- *   представления над ними, внешние ключи, правила, право TRUNCATE.
- * Запрос, который не выполнился или не уложился в `timeoutMs`, — причина
- * `undetermined`: «не смог проверить» — отказ, а не пропуск.
+ * The startup check: the scope isolation WORKS for the role of this pool. A refusal is a
+ * `ScopeNotReadyError` with the list of ALL reasons (`SCOPE_PROBLEM`), not the first one:
+ * - the session roles (`current_user` and `session_user`): not a superuser, without
+ *   BYPASSRLS, not a member of a role with them, of the built-in roles of access to server files and
+ *   programs and of the cross-scope access role; the context outside a transaction is empty;
+ * - one pass over the catalog — everything that concerns the scope data
+ *   (`catalogProblems`): the listed tables with partitions and children, tables with
+ *   the scope column outside the list, views and materialized
+ *   views over them, foreign keys, rules, the TRUNCATE privilege.
+ * A query that did not run or did not fit into `timeoutMs` is the reason
+ * `undetermined`: "could not check" is a refusal, not a skip.
  *
- * Пул — тот, под чьей ролью работает приложение (`db.$client`).
+ * The pool is the one under whose role the application works (`db.$client`).
  */
 export async function assertScopeReady(
   pool: Pool,
@@ -31,24 +31,24 @@ export async function assertScopeReady(
   const timeoutMs = options.timeoutMs ?? SCOPE_READY_LIMITS.DEFAULT_TIMEOUT_MS;
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > SCOPE_READY_LIMITS.MAX_TIMEOUT_MS) {
     throw new Error(
-      `assertScopeReady: timeoutMs — целое число миллисекунд от 1 до ${SCOPE_READY_LIMITS.MAX_TIMEOUT_MS}, получено ${String(timeoutMs)}`,
+      `assertScopeReady: timeoutMs must be an integer number of milliseconds from 1 to ${SCOPE_READY_LIMITS.MAX_TIMEOUT_MS}, got ${String(timeoutMs)}`,
     );
   }
-  // Соединения проверки: по потолку они уничтожаются, а не возвращаются в пул
-  // посреди запроса. Выданное пулом после потолка — тоже.
+  // The check connections: at the ceiling they are destroyed rather than returned to the pool
+  // in the middle of a query. One handed out by the pool after the ceiling too.
   //
-  // Пока соединение выдано, pg-pool своего обработчика 'error' на нём не держит:
-  // обрыв сервером между запросами (pg_terminate_backend, idle_session_timeout,
-  // рестарт) давал необработанное 'error' — процесс падал на старте. Здесь
-  // обработчик стоит всё время выдачи и запоминает обрыв; возврат в пул с ним —
-  // уничтожение соединения, а не отдача сломанного следующему.
+  // While a connection is handed out, pg-pool does not keep its 'error' handler on it:
+  // a termination by the server between queries (pg_terminate_backend, idle_session_timeout,
+  // a restart) gave an unhandled 'error' — the process crashed at startup. Here
+  // the handler stays for the whole checkout and remembers the termination; returning to the pool with it
+  // destroys the connection instead of handing a broken one to the next caller.
   const held = new Map<PoolClient, { readonly onError: (error: Error) => void; broken?: Error }>();
   let expired = false;
   const acquire = async (from: Pool): Promise<PoolClient> => {
     const client = await from.connect();
     if (expired) {
-      client.release(new Error('assertScopeReady: потолок проверки истёк'));
-      throw new Error('потолок проверки истёк');
+      client.release(new Error('assertScopeReady: the check ceiling expired'));
+      throw new Error('the check ceiling expired');
     }
     const entry: { readonly onError: (error: Error) => void; broken?: Error } = {
       onError: (error) => {
@@ -83,13 +83,13 @@ export async function assertScopeReady(
     expired = true;
     checks.catch(() => undefined);
     for (const client of [...held.keys()]) {
-      release(client, new Error('assertScopeReady: потолок проверки истёк'));
+      release(client, new Error('assertScopeReady: the check ceiling expired'));
     }
     problems = [
       undeterminedProblem(
         null,
-        'проверка',
-        new Error(`не уложилась в ${timeoutMs} мс (соединение пула, блокировка)`),
+        'check',
+        new Error(`did not fit into ${timeoutMs} ms (a pool connection, a lock)`),
       ),
     ];
   }

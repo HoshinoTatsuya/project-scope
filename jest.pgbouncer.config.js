@@ -1,7 +1,7 @@
 /**
- * Проверки через настоящий PgBouncer в transaction mode (`pnpm test:pgbouncer`:
- * scripts/with-pgbouncer.sh). Один файл, меньше 300 тестов, ≤2 воркера; без
- * адреса пулера набор пропускается — и jest-assert-no-skipped валит прогон.
+ * Checks through a real PgBouncer in transaction mode (`pnpm test:pgbouncer`:
+ * scripts/with-pgbouncer.sh). One file, fewer than 300 tests, ≤2 workers; without
+ * the pooler address the suite is skipped — and jest-assert-no-skipped fails the run.
  */
 
 /** @type {import('jest').Config} */

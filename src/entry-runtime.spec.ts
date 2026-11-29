@@ -2,11 +2,11 @@ import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 /**
- * Входы пакета, которые грузятся вне jest (сервис, CLI, vitest), не тянут
- * `@jest/globals`: его импорт вне раннера jest падает при загрузке модуля.
- * Обвязка гейта для jest — только на своём входе `/gate/jest`.
+ * The package entries that load outside jest (a service, a CLI, vitest) do not pull
+ * `@jest/globals`: importing it outside the jest runner fails at module load.
+ * The gate harness for jest is only at its own entry `/gate/jest`.
  *
- * Обход — по относительным импортам исходников от файла входа.
+ * The walk goes over the relative imports of the sources from the entry file.
  */
 const SRC = __dirname;
 const IMPORT = /(?:^|\n)\s*(?:import|export)\b[^'"]*?from\s+['"]([^'"]+)['"]/g;
@@ -32,14 +32,14 @@ const packagesReachedFrom = (entry: string): { files: number; packages: Set<stri
   return { files: seen.size, packages };
 };
 
-describe('входы пакета вне jest', () => {
-  it.each(['index.ts', 'drizzle.ts', 'gate.ts'])('%s не тянет @jest/globals', (entry) => {
+describe('package entries outside jest', () => {
+  it.each(['index.ts', 'drizzle.ts', 'gate.ts'])('%s does not pull @jest/globals', (entry) => {
     const reached = packagesReachedFrom(entry);
     expect(reached.files).toBeGreaterThan(1);
     expect([...reached.packages].filter((name) => name === '@jest/globals' || name === 'jest')).toEqual([]);
   });
 
-  it('выборка не выродилась: /gate/jest тянет @jest/globals, /gate — drizzle-orm', () => {
+  it('the sample did not degenerate: /gate/jest pulls @jest/globals, /gate pulls drizzle-orm', () => {
     expect(packagesReachedFrom('gate-jest.ts').packages.has('@jest/globals')).toBe(true);
     expect(packagesReachedFrom('gate.ts').packages.has('drizzle-orm')).toBe(true);
   });

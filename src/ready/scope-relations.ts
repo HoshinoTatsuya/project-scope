@@ -6,30 +6,30 @@ import type { RelationFacts } from '../types/relation-facts.type';
 import { reachableRolesSql } from './reachable-roles-sql';
 
 /**
- * Один проход по каталогу: ВСЕ отношения, которые касаются области, а не
- * только перечисленные в списке:
- * - таблицы списка (любого вида — не-таблица в списке тоже отказ);
- * - их секции и наследники (`pg_inherits`, все уровни): запрос прямо к ним
- *   проходит их собственные политики, а не родителя;
- * - любое отношение с колонкой области (обычная, секционированная, внешняя
- *   таблица, представление, материализованное) в любой схеме, кроме системных
- *   и временных: таблица, созданная мимо списка (`DO $$ … EXECUTE`, вручную),
- *   иначе осталась бы невидимой;
- * - представления и материализованные представления, построенные над всем
- *   этим (рекурсивно, через правило `_RETURN` в `pg_depend`), даже без колонки
- *   области: агрегат по всем областям — тоже вынос данных;
- * - ПРЕДКИ по наследованию таблиц списка и их секций (`pg_inherits` вверх):
- *   запрос к предку читает и меняет строки наследников по политикам ПРЕДКА, а
- *   TRUNCATE предка проверяет права только у него.
+ * One pass over the catalog: ALL relations that concern the scope, not
+ * only those named in the list:
+ * - the listed tables (of any kind — a non-table in the list is a refusal too);
+ * - their partitions and children (`pg_inherits`, all levels): a query directly to them
+ *   passes their own policies, not the parent's;
+ * - any relation with the scope column (a regular, partitioned, foreign
+ *   table, a view, a materialized one) in any schema except the system
+ *   and temporary ones: a table created bypassing the list (`DO $$ … EXECUTE`, by hand)
+ *   would otherwise stay invisible;
+ * - views and materialized views built over all
+ *   of this (recursively, through the `_RETURN` rule in `pg_depend`), even without the scope
+ *   column: an aggregate over all scopes is data leaking too;
+ * - inheritance ANCESTORS of the listed tables and their partitions (`pg_inherits` upwards):
+ *   a query to an ancestor reads and changes the rows of the children by the policies of the ANCESTOR, and
+ *   TRUNCATE of the ancestor checks the privileges only on it.
  *
- * Права — для КАЖДОЙ роли, чьими правами сессия может воспользоваться
- * (`reachableRolesSql`: наследование или `SET ROLE` от `current_user` и
- * `session_user`; членство без INHERIT даёт права после `SET ROLE`). Право на
- * данные — чтение или запись строк, табличное или на отдельные колонки
- * (`GRANT SELECT (колонка)`); REFERENCES и TRIGGER строк не отдают (оракул
- * существования ключа и триггер — те же, что у владельца таблицы области, см.
- * README). «Недоступно» значит доказанно: ни у одной такой роли нет ни одного
- * права на строки.
+ * The privileges are for EACH role whose rights the session can use
+ * (`reachableRolesSql`: inheritance or `SET ROLE` from `current_user` and
+ * `session_user`; a membership without INHERIT gives privileges after `SET ROLE`). A data
+ * privilege is reading or writing rows, table-wide or on separate columns
+ * (`GRANT SELECT (column)`); REFERENCES and TRIGGER do not hand out rows (the key
+ * existence oracle and the trigger are the same as for the owner of a scope table, see the
+ * README). "Inaccessible" means proven: none of these roles has any
+ * privilege on rows.
  */
 export async function scopeRelations(client: PoolClient, scope: ProjectScope): Promise<RelationFacts[]> {
   const parts = scope.tables.map(splitTableName);

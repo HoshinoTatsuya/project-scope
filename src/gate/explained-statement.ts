@@ -2,10 +2,10 @@ import { MIGRATION_STATEMENT } from '../constants/migration-statement.constant';
 import type { SqlStatement } from '../types/sql-statement.type';
 
 /**
- * Оператор, который сервер ИСПОЛНИТ: `EXPLAIN ANALYZE <оператор>` исполняет
- * оператор (CREATE TABLE … AS, CREATE MATERIALIZED VIEW — создаются), просто
- * `EXPLAIN` — только строит план (null: судить нечего). Параметр ANALYZE с
- * значением, которое не разобрать, — исполняет (не определить = строже).
+ * The statement that the server WILL EXECUTE: `EXPLAIN ANALYZE <statement>` executes the
+ * statement (CREATE TABLE … AS, CREATE MATERIALIZED VIEW are created), a plain
+ * `EXPLAIN` only builds a plan (null: nothing to judge). An ANALYZE parameter with
+ * a value that cannot be parsed executes it (cannot determine = stricter).
  */
 export function explainedStatement(statement: SqlStatement): SqlStatement | null {
   const explain = MIGRATION_STATEMENT.explain.exec(statement.masked);

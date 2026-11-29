@@ -14,20 +14,20 @@ import { scopeRelations } from './scope-relations';
 import { sharedCascadeFacts } from './shared-cascade-facts';
 
 /**
- * Изоляция зависит от ВСЕХ отношений и связей с данными области, а не от
- * списка: судится один проход по каталогу (`scopeRelations`).
- * - таблица списка, её секция и наследник — защита (`protectedRelationProblems`);
- * - таблица с колонкой области вне списка — `unlisted-table`;
- * - материализованное представление над данными области — `materialized-view`;
- * - представление без `security_invoker` — `view-not-invoker`;
- * - внешний ключ на защищённую таблицу без пары колонок области или каскад из
- *   общей таблицы, которую роль сессии может менять, — `foreign-key-across-scopes`;
- * - доступный предок по наследованию без колонки области — `inheritance-ancestor`;
- * - правило на данных области — `rewrite-rule`.
- * Отношения вне защиты не судятся, только если ДОКАЗАНО, что они недоступны:
- * ни у одной роли, в которую сессия может войти, нет ни одного права на
- * таблицу или её колонки. Представление без `security_invoker` допустимо, если
- * его владелец — сама роль сессии: тогда оно проходит её же политики.
+ * Isolation depends on ALL relations and links with the scope data, not on the
+ * list: one pass over the catalog is judged (`scopeRelations`).
+ * - a listed table, its partition and child — protection (`protectedRelationProblems`);
+ * - a table with the scope column outside the list — `unlisted-table`;
+ * - a materialized view over scope data — `materialized-view`;
+ * - a view without `security_invoker` — `view-not-invoker`;
+ * - a foreign key to a protected table without a pair of scope columns, or a cascade from
+ *   a shared table that the session role can change — `foreign-key-across-scopes`;
+ * - an accessible inheritance ancestor without the scope column — `inheritance-ancestor`;
+ * - a rule on scope data — `rewrite-rule`.
+ * Relations outside the protection are not judged only if it is PROVEN that they are inaccessible:
+ * no role the session can switch to has any privilege on the
+ * table or its columns. A view without `security_invoker` is allowed if
+ * its owner is the session role itself: then it passes that role's own policies.
  */
 export async function catalogProblems(
   client: PoolClient,
@@ -39,7 +39,11 @@ export async function catalogProblems(
   for (const table of scope.tables) {
     if (!relations.some((relation) => relation.listed === table)) {
       const { schema, name } = splitTableName(table);
-      problems.push({ code: SCOPE_PROBLEM.tableMissing, table, detail: `таблицы ${schema}.${name} нет` });
+      problems.push({
+        code: SCOPE_PROBLEM.tableMissing,
+        table,
+        detail: `there is no table ${schema}.${name}`,
+      });
     }
   }
   const guarded = relations.filter((relation) => relation.listed !== null || relation.root !== null);
@@ -70,30 +74,30 @@ export async function catalogProblems(
         code: SCOPE_PROBLEM.inheritanceAncestor,
         table: label,
         detail:
-          'предок по наследованию таблицы области без колонки области: запрос к нему читает и меняет строки наследников всех областей, TRUNCATE стирает их — отзовите права (REVOKE ALL) или снимите наследование (NO INHERIT)',
+          'an inheritance ancestor of a scope table without the scope column: a query to it reads and changes the rows of the children of all scopes, TRUNCATE erases them — revoke the privileges (REVOKE ALL) or remove the inheritance (NO INHERIT)',
       });
     } else if (relation.kind === 'm') {
       problems.push({
         code: SCOPE_PROBLEM.materializedView,
         table: label,
         detail:
-          'материализованное представление над данными области: у него нет RLS, REFRESH сохраняет строки, видимые обновившему, и их видят все',
+          'a materialized view over scope data: it has no RLS, REFRESH stores the rows visible to whoever refreshed it, and everyone sees them',
       });
     } else if (relation.kind === 'v') {
-      // Представление роли сессии проходит её же политики (FORCE и роли проверены выше).
+      // A view of the session role passes that role's own policies (FORCE and the roles are checked above).
       if (!isSecurityInvoker(relation.invoker) && relation.session_owned !== true) {
         problems.push({
           code: SCOPE_PROBLEM.viewNotInvoker,
           table: label,
           detail:
-            'представление над данными области без security_invoker = true, владелец — не роль сессии: политики применяются к его владельцу, а не к вызывающему',
+            'a view over scope data without security_invoker = true, the owner is not the session role: the policies are applied to its owner, not to the caller',
         });
       }
     } else {
       problems.push({
         code: SCOPE_PROBLEM.unlistedTable,
         table: label,
-        detail: `колонка ${scope.column} есть, а таблицы нет в списке области (и она не секция и не наследник таблицы списка): её строки не изолированы`,
+        detail: `the column ${scope.column} exists, but the table is not in the scope list (and it is not a partition or a child of a listed table): its rows are not isolated`,
       });
     }
   }
@@ -107,8 +111,8 @@ export async function catalogProblems(
         code: SCOPE_PROBLEM.foreignKeyAcrossScopes,
         table: key.child,
         detail:
-          `внешний ключ ${key.name} → ${key.parent} без пары колонок ${scope.column}: проверка ключа и каскады идут мимо RLS ` +
-          `(другая область меняет и удаляет строки, вставка отвечает, есть ли чужая строка) — ключ (${scope.column}, …) REFERENCES (${scope.column}, …)`,
+          `the foreign key ${key.name} → ${key.parent} without a pair of ${scope.column} columns: the key check and cascades go past RLS ` +
+          `(another scope changes and deletes rows, an insert answers whether another scope's row exists) — key (${scope.column}, …) REFERENCES (${scope.column}, …)`,
       });
     }
   }
@@ -120,8 +124,8 @@ export async function catalogProblems(
       code: SCOPE_PROBLEM.foreignKeyAcrossScopes,
       table: key.child,
       detail:
-        `внешний ключ ${key.name} → общая таблица ${key.parent} с каскадом (${key.actions.join(', ')}), а роль сессии может менять ${key.parent}: ` +
-        'удаление общей строки из работы одной области меняет строки всех — меняйте общую таблицу ролью сквозного доступа (REVOKE у роли приложения) или уберите каскад',
+        `the foreign key ${key.name} → the shared table ${key.parent} with a cascade (${key.actions.join(', ')}), and the session role can change ${key.parent}: ` +
+        'deleting a shared row from the work of one scope changes the rows of all — change the shared table with the cross-scope access role (REVOKE from the application role) or remove the cascade',
     });
   }
   for (const rule of await ruleFacts(
@@ -131,7 +135,7 @@ export async function catalogProblems(
     problems.push({
       code: SCOPE_PROBLEM.rewriteRule,
       table: rule.relation,
-      detail: `правило ${rule.name} касается данных области: его действие исполняется правами владельца таблицы правила — замените триггером`,
+      detail: `the rule ${rule.name} concerns scope data: its action runs with the rights of the rule table owner — replace it with a trigger`,
     });
   }
   return problems;

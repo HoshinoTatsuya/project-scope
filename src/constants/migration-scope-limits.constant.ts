@@ -1,7 +1,7 @@
 import { deepFreeze } from '../deep-freeze';
 
 export const MIGRATION_SCOPE_LIMITS = {
-  /** Наименьшая длина причины допущения: «legacy» не объясняет ничего. */
+  /** The minimum length of an allowance reason: "legacy" explains nothing. */
   MIN_REASON_LENGTH: 20,
 } as const;
 

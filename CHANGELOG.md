@@ -4,6 +4,15 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package uses
 [Semantic Versioning](https://semver.org/) (before 1.0 a breaking change bumps the minor version).
 
+## 0.4.0 — 2026-11-29
+
+- **Breaking for anyone matching message text:** all error messages (`ScopeNotReadyError`,
+  `ScopeConflictError`, `CrossScopeRefusedError`, `defineProjectScope`, `scopePolicySql`,
+  `readMigrationFiles`), problem details of `assertScopeReady`, gate violation texts, jest test
+  titles registered by `scopeCoverageGate`, log lines of the scripts, code comments and test names
+  are now in English. Problem codes (`SCOPE_PROBLEM`) and error classes are unchanged — match on
+  them instead of text.
+
 ## 0.3.2 — 2026-11-21
 
 First public release as `@hoshinotatsuya/project-scope`, MIT; documentation in English and Russian; no

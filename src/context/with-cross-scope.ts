@@ -22,21 +22,21 @@ import { sessionReset } from './session-reset';
 import { settingsWith } from './settings-with';
 
 /**
- * Сквозной доступ ко всем областям — для обслуживающих задач (очистка,
- * миграция данных, отчёты по всем проектам). Не флаг в запросе: его даёт
- * только ОТДЕЛЬНАЯ роль (`maintenanceRole` области) со своей политикой, и база
- * обязана быть открыта под этой ролью. Роль приложения, вызвавшая функцию,
- * получает отказ ДО работы: её политика видела бы ноль строк, и задача
- * «отработала бы» молча на пустом множестве.
+ * Cross-scope access to all scopes — for maintenance tasks (cleanup,
+ * data migration, reports across all projects). Not a flag in a query: it is given
+ * only by a SEPARATE role (the scope's `maintenanceRole`) with its own policy, and the database
+ * must be opened under this role. The application role that called the function
+ * gets a refusal BEFORE the work: its policy would see zero rows, and the task
+ * would have "worked" silently on an empty set.
  *
- * Причина обязательна и уходит в параметр транзакции `scope.reasonSetting` —
- * триггер аудита читает её `current_setting(…, true)`. Внутри работы области
- * сквозной доступ — `ScopeConflictError`, и наоборот. К концу работы контекст
- * области обязан остаться пустым, а причина — той же (`assertContextKept`);
- * сессионные значения обоих параметров сбрасывает pg-runtime (`scopeAppSettings`).
+ * The reason is required and goes into the transaction parameter `scope.reasonSetting` —
+ * an audit trigger reads it with `current_setting(…, true)`. Inside a scope work
+ * cross-scope access is a `ScopeConflictError`, and vice versa. By the end of the work the scope
+ * context must stay empty, and the reason the same (`assertContextKept`);
+ * the session values of both parameters are reset by pg-runtime (`scopeAppSettings`).
  *
- * Политика роли сквозного доступа пропускает все строки только БЕЗ контекста
- * области: та же роль в `withScope` видит одну область.
+ * The policy of the cross-scope access role lets all rows through only WITHOUT a scope
+ * context: the same role in `withScope` sees one scope.
  */
 export async function withCrossScope<
   T,
@@ -52,13 +52,13 @@ export async function withCrossScope<
   const role = scope.maintenanceRole;
   if (role === null) {
     throw new CrossScopeRefusedError(
-      `withCrossScope: у области ${scope.setting} нет maintenanceRole — сквозного доступа нет`,
+      `withCrossScope: the scope ${scope.setting} has no maintenanceRole — there is no cross-scope access`,
     );
   }
   const reason = typeof why?.reason === 'string' ? why.reason.trim() : '';
-  // Нижний порог — по ВИДИМЫМ знакам (невидимые и пробелы подряд не считаются),
-  // верхний — по длине параметра. Управляющие (кроме табуляции и переводов
-  // строки) — отказ: причину читает триггер аудита и показывают людям.
+  // The lower bound is by VISIBLE characters (invisible ones and spaces in a row do not count),
+  // the upper one by the parameter length. Control characters (except tabs and line
+  // breaks) are a refusal: the reason is read by an audit trigger and shown to people.
   if (
     visibleLength(reason) < CROSS_SCOPE_LIMITS.MIN_REASON_LENGTH ||
     reason.length > CROSS_SCOPE_LIMITS.MAX_REASON_LENGTH ||
@@ -66,13 +66,13 @@ export async function withCrossScope<
     /\p{Cs}/u.test(reason)
   ) {
     throw new CrossScopeRefusedError(
-      `withCrossScope: причина — от ${CROSS_SCOPE_LIMITS.MIN_REASON_LENGTH} видимых знаков до ${CROSS_SCOPE_LIMITS.MAX_REASON_LENGTH} символов без управляющих символов (NUL, ESC…) и одиночных суррогатов UTF-16`,
+      `withCrossScope: the reason must be from ${CROSS_SCOPE_LIMITS.MIN_REASON_LENGTH} visible characters to ${CROSS_SCOPE_LIMITS.MAX_REASON_LENGTH} characters without control characters (NUL, ESC…) and lone UTF-16 surrogates`,
     );
   }
   const frames = (SCOPE_FRAMES.getStore() ?? []).filter((frame) => frame.active);
   if (frames.length > 0) {
     throw new ScopeConflictError(
-      `withCrossScope внутри работы ${frames.map((frame) => `${frame.setting}=${frame.value ?? '*'}`).join(', ')}: сквозной доступ не вкладывается`,
+      `withCrossScope inside the work ${frames.map((frame) => `${frame.setting}=${frame.value ?? '*'}`).join(', ')}: cross-scope access does not nest`,
     );
   }
   const localSettings = settingsWith('withCrossScope', scope, options, scope.reasonSetting, reason);
@@ -88,12 +88,12 @@ export async function withCrossScope<
           );
           if (rows[0]?.role !== role) {
             throw new CrossScopeRefusedError(
-              `withCrossScope: сессия под ролью «${rows[0]?.role ?? '?'}», а сквозной доступ — только под «${role}»`,
+              `withCrossScope: the session is under the role "${rows[0]?.role ?? '?'}", but cross-scope access is only under "${role}"`,
             );
           }
           if ((rows[0]?.context ?? '') !== '') {
             throw new CrossScopeRefusedError(
-              `withCrossScope: в сессии уже задан контекст ${scope.setting} — сессионный SET не убран`,
+              `withCrossScope: the context ${scope.setting} is already set in the session — a session SET was not removed`,
             );
           }
           return fencedWork(

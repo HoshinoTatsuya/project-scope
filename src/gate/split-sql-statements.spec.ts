@@ -1,10 +1,10 @@
 import { splitSqlStatements } from './split-sql-statements';
 
 describe('splitSqlStatements', () => {
-  it('делит по ; верхнего уровня, вырезает комментарии, маскирует строки и тела', () => {
+  it('splits by top-level ;, cuts out comments, masks strings and bodies', () => {
     const statements = splitSqlStatements(`
       -- ALTER TABLE items FORCE ROW LEVEL SECURITY;
-      /* вложенный /* комментарий */ ; ещё */
+      /* a nested /* comment */ ; more */
       CREATE TABLE items ("project_id" uuid, note text DEFAULT 'a;b');
       DO $$ BEGIN PERFORM 1; END $$;
       SELECT E'x\\';y', $tag$ ; $tag$
@@ -19,14 +19,14 @@ describe('splitSqlStatements', () => {
     ]);
   });
 
-  it('параметр $1 — не тело; незакрытые строка, идентификатор, тело и комментарий — исключение', () => {
+  it('the parameter $1 is not a body; an unclosed string, identifier, body and comment are an exception', () => {
     expect(splitSqlStatements('SELECT $1')).toEqual([{ text: 'SELECT $1', masked: 'SELECT $1' }]);
     for (const broken of ["SELECT 'x", 'SELECT "x', 'DO $$ x', 'SELECT 1 /* x']) {
-      expect(() => splitSqlStatements(broken)).toThrow(/незакрыт/);
+      expect(() => splitSqlStatements(broken)).toThrow(/unclosed/);
     }
   });
 
-  it('тело BEGIN ATOMIC … END функции и процедуры — один оператор (как у psql и сервера), CASE … END внутри не закрывает тело', () => {
+  it('the BEGIN ATOMIC … END body of a function and a procedure is one statement (as in psql and the server), CASE … END inside does not close the body', () => {
     const texts = (sql: string): string[] => splitSqlStatements(sql).map((statement) => statement.text);
     expect(
       texts(`
@@ -43,7 +43,7 @@ describe('splitSqlStatements', () => {
       'CREATE OR REPLACE PROCEDURE p() BEGIN ATOMIC DELETE FROM items; END',
       'CREATE TABLE t (id int)',
     ]);
-    // Двойники: BEGIN транзакции, параметр с именем begin, CASE … END вне тела — делятся как прежде.
+    // Twins: a transaction BEGIN, a parameter named begin, CASE … END outside a body — they are split as before.
     expect(texts('BEGIN; CREATE TABLE a (x int); END; COMMIT;')).toEqual([
       'BEGIN',
       'CREATE TABLE a (x int)',
@@ -58,11 +58,11 @@ describe('splitSqlStatements', () => {
       'CREATE FUNCTION g(begin int) RETURNS int LANGUAGE sql RETURN CASE WHEN begin > 0 THEN 1 END',
       'CREATE TABLE b (y int)',
     ]);
-    // Функция с именем begin (сервер её принимает) — не тело; psql здесь склеил бы оператор с остатком.
+    // A function named begin (the server accepts it) is not a body; psql would glue the statement to the rest here.
     expect(
       texts('CREATE FUNCTION begin() RETURNS int LANGUAGE sql RETURN 1; CREATE TABLE c (z int);'),
     ).toEqual(['CREATE FUNCTION begin() RETURNS int LANGUAGE sql RETURN 1', 'CREATE TABLE c (z int)']);
-    // В скобках — параметры: параметр begin типа atomic тела не открывает.
+    // In parentheses are the parameters: a parameter begin of type atomic does not open a body.
     expect(
       texts('CREATE FUNCTION k(begin atomic) RETURNS int LANGUAGE sql RETURN 1; CREATE TABLE d (w int);'),
     ).toEqual([
@@ -73,9 +73,9 @@ describe('splitSqlStatements', () => {
       `CREATE FUNCTION h() RETURNS text LANGUAGE sql AS 'begin; end'`,
       'SELECT 1',
     ]);
-    // Незакрытое тело — не «операторов меньше», а отказ разбора.
+    // An unclosed body is not "fewer statements" but a parse refusal.
     expect(() =>
       splitSqlStatements('CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1;'),
-    ).toThrow(/незакрыт/);
+    ).toThrow(/unclosed/);
   });
 });

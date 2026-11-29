@@ -1,11 +1,11 @@
 import type { ProjectScope } from '../types/project-scope.type';
 
 /**
- * Условие политики роли сквозного доступа: контекст области НЕ задан. Роль
- * видит все строки только вне работы области — внутри `withScope` (контекст
- * задан) её политика ложна, и действует обычная политика изоляции. Иначе
- * `withScope` на пуле роли сквозного доступа молча видел бы и писал все
- * области: разрешающие политики складываются через OR.
+ * The policy condition of the cross-scope access role: the scope context is NOT set. The role
+ * sees all rows only outside a scope work — inside `withScope` (the context is
+ * set) its policy is false, and the regular isolation policy applies. Otherwise
+ * `withScope` on the pool of the cross-scope access role would silently see and write all
+ * scopes: permissive policies are combined with OR.
  */
 export function maintenancePredicateSql(scope: ProjectScope): string {
   return `NULLIF(current_setting('${scope.setting}', true), '') IS NULL`;

@@ -1,10 +1,10 @@
-/** Состояние таблицы по миграциям, прочитанным к этому месту. */
+/** The state of a table by the migrations read up to this point. */
 export interface ScopeTableState {
-  /** Есть колонка области. */
+  /** There is the scope column. */
   scoped: boolean;
   rls: boolean;
   force: boolean;
   policy: boolean;
-  /** Защита уже была полной в конце какой-то миграции: её снятие дальше — нарушение. */
+  /** The protection was already complete at the end of some migration: removing it further on is a violation. */
   protectedOnce: boolean;
 }

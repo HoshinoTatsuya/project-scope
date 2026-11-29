@@ -1,7 +1,7 @@
-/** Что работа обязана оставить в параметрах области к своему концу. */
+/** What a work must leave in the scope parameters by its end. */
 export interface ExpectedContext {
-  /** Значение области; null — контекст пуст (сквозной доступ). */
+  /** The scope value; null means the context is empty (cross-scope access). */
   readonly value: string | null;
-  /** Причина сквозного доступа; null — причины нет (работа области). */
+  /** The cross-scope access reason; null means there is no reason (a scope work). */
   readonly reason: string | null;
 }

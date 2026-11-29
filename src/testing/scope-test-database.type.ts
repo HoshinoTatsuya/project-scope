@@ -2,14 +2,14 @@ import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { Pool } from 'pg';
 
 /**
- * Отдельная база набора и три роли:
- * - `app` — роль ПРИЛОЖЕНИЯ: без суперправ и BYPASSRLS, ВЛАДЕЛЕЦ базы и таблиц
- *   (сама выполняет миграции — частая и самая строгая раскладка: без FORCE
- *   владелец политик не проходит). Суперпользователь обходит RLS целиком, и
- *   проверка изоляции под ним была бы зелёной по неправильной причине;
- * - `maintenance` — роль сквозного доступа со своим входом;
- * - `reader` — ещё одна роль без суперправ и НЕ владелец (права GRANT).
- * `admin` — суперпользователь той же базы, только для фикстур и контроля.
+ * A separate database of the suite and three roles:
+ * - `app` is the APPLICATION role: without superuser rights and BYPASSRLS, the OWNER of the database and the tables
+ *   (it runs the migrations itself — a frequent and the strictest layout: without FORCE
+ *   the owner does not pass the policies). A superuser bypasses RLS entirely, and
+ *   an isolation check under it would be green for the wrong reason;
+ * - `maintenance` is the cross-scope access role with its own login;
+ * - `reader` is one more role without superuser rights and NOT an owner (GRANT privileges).
+ * `admin` is a superuser of the same database, only for fixtures and control.
  */
 export interface ScopeTestDatabase {
   readonly roles: { readonly app: string; readonly maintenance: string; readonly reader: string };
@@ -25,11 +25,11 @@ export interface ScopeTestDatabase {
   readonly maintenance: Pool;
   readonly maintenanceDb: NodePgDatabase & { readonly $client: Pool };
   readonly reader: Pool;
-  /** Пул роли с указанным потолком соединений (закрывается в `drop`). */
+  /** A pool of the role with the given connection ceiling (closed in `drop`). */
   pool(role: 'app' | 'maintenance' | 'reader' | 'admin', max: number): Pool;
   /**
-   * Ещё одна роль со входом и её пул (`attributes` — атрибуты CREATE ROLE,
-   * например BYPASSRLS). Роль удаляется в `drop`.
+   * One more role with a login and its pool (`attributes` are CREATE ROLE attributes,
+   * for example BYPASSRLS). The role is dropped in `drop`.
    */
   extraRole(label: string, attributes?: string): Promise<{ readonly role: string; readonly pool: Pool }>;
   drop(): Promise<void>;

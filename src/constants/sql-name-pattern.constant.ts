@@ -1,14 +1,14 @@
 import { deepFreeze } from '../deep-freeze';
 
 /**
- * Идентификатор и имя со схемой — источники регулярных выражений разбора
- * миграций. Идентификатор в кавычках бывает и юникодным (`U&"proj\0065ct_id"`):
- * сервер раскрывает его в `project_id`, и разбор обязан видеть то же имя.
+ * An identifier and a schema-qualified name — sources of the regular expressions for parsing
+ * migrations. A quoted identifier can also be a Unicode one (`U&"proj\0065ct_id"`):
+ * the server expands it to `project_id`, and the parser must see the same name.
  */
 export const SQL_NAME_PATTERN = {
   identifier: `(?:[Uu]&"(?:[^"]|"")+"|"(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_$]*)`,
   qualified: String.raw`(?:[Uu]&"(?:[^"]|"")+"|"(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_$]*)(?: ?\. ?(?:[Uu]&"(?:[^"]|"")+"|"(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_$]*))?`,
-  /** Список имён со схемой через запятую (DROP TABLE a, b). */
+  /** A list of schema-qualified names separated by commas (DROP TABLE a, b). */
   qualifiedList: String.raw`(?:[Uu]&"(?:[^"]|"")+"|"(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_$]*)(?: ?\. ?(?:[Uu]&"(?:[^"]|"")+"|"(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_$]*))?(?: ?, ?(?:[Uu]&"(?:[^"]|"")+"|"(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_$]*)(?: ?\. ?(?:[Uu]&"(?:[^"]|"")+"|"(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_$]*))?)*`,
 } as const;
 

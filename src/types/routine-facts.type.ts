@@ -1,15 +1,15 @@
-/** Подпрограмма, созданная миграциями: что о ней известно гейту по тексту. */
+/** A routine created by migrations: what the gate knows about it from the text. */
 export interface RoutineFacts {
-  /** Исполняется правами владельца. */
+  /** Runs with the owner's rights. */
   definer: boolean;
-  /** Текст прямо называет таблицу области или представление над её данными. */
+  /** The text names a scope table or a view over its data directly. */
   touchesScope: boolean;
-  /** Тело не прочесть: динамический SQL или язык, кроме sql и plpgsql. */
+  /** The body cannot be read: dynamic SQL or a language other than sql and plpgsql. */
   opaque: boolean;
-  /** Имена в тексте: по ним в конце истории ищутся вызовы других подпрограмм. */
+  /** The names in the text: by them calls of other routines are looked up at the end of the history. */
   names: readonly string[];
-  /** Миграция, где подпрограмма стала такой. */
+  /** The migration where the routine became like this. */
   file: string;
-  /** Прямое касание уже названо нарушением в этой миграции. */
+  /** The direct touch has already been named a violation in this migration. */
   reported: boolean;
 }

@@ -1,4 +1,4 @@
-/** Части текста по запятым вне скобок (элементы CREATE TABLE, действия ALTER TABLE). */
+/** The parts of a text by commas outside parentheses (CREATE TABLE elements, ALTER TABLE actions). */
 export function splitTopLevelCommas(text: string): string[] {
   const parts: string[] = [];
   let depth = 0;

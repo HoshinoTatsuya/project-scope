@@ -5,21 +5,21 @@ import type { ScopePolicySqlOptions } from '../types/scope-policy-sql-options.ty
 import { scopeTableStatements } from './scope-table-statements';
 
 /**
- * SQL миграции, включающий изоляцию области на таблицах: для каждой — ENABLE
- * и FORCE ROW LEVEL SECURITY и политика изоляции (см. `scopePredicateSql`:
- * без контекста — ноль строк и отказ записи). Операторы разделены
- * `--> statement-breakpoint` (разделитель drizzle-kit; для сервера это
- * комментарий, текст исполняется и целиком).
+ * The migration SQL that enables scope isolation on tables: for each one ENABLE
+ * and FORCE ROW LEVEL SECURITY and the isolation policy (see `scopePredicateSql`:
+ * without context — zero rows and a write refusal). The statements are separated by
+ * `--> statement-breakpoint` (the drizzle-kit separator; for the server it is a
+ * comment, the text also runs as a whole).
  */
 export function scopePolicySql(scope: ProjectScope, options: ScopePolicySqlOptions = {}): string {
   const tables = (options.tables ?? scope.tables).map((table) => {
     if (typeof table !== 'string' || !SCOPE_IDENTIFIER.qualifiedName.test(table)) {
-      throw new Error(`scopePolicySql: таблица «${String(table)}» — имя или схема.имя в нижнем регистре`);
+      throw new Error(`scopePolicySql: table "${String(table)}" must be a name or schema.name in lower case`);
     }
     return normalizeTableName(table);
   });
   if (tables.length === 0) {
-    throw new Error('scopePolicySql: список таблиц пуст');
+    throw new Error('scopePolicySql: the table list is empty');
   }
   return `${tables
     .flatMap((table) => scopeTableStatements(scope, table))

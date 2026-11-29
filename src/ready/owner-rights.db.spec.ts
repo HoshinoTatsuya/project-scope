@@ -16,15 +16,15 @@ import type { ScopeTestDatabase } from '../testing/scope-test-database.type';
 import type { ProjectScope } from '../types/project-scope.type';
 
 /**
- * Пути мимо политик, которых нет в таблицах: код с правами владельца
- * (SECURITY DEFINER по EXECUTE, триггером, событийным триггером), параметр
- * области в определении функции, LEAKPROOF, сопоставление пользователя
- * внешнего сервера, причина сквозного доступа на роли, атрибут роли через
- * членство. Каждый обход — настоящий (область A видит или меняет строки B),
- * рядом — легитимный двойник без ложного отказа. Всё — под ролью приложения
- * без суперправ и BYPASSRLS; суперпользователь только строит фикстуру.
+ * Paths past the policies that are not in the tables: code with owner rights
+ * (SECURITY DEFINER by EXECUTE, by a trigger, by an event trigger), the scope parameter
+ * in a function definition, LEAKPROOF, a user mapping of a
+ * foreign server, a cross-scope access reason on a role, a role attribute through
+ * membership. Each bypass is real (scope A sees or changes rows of B),
+ * next to it is a legitimate twin without a false refusal. Everything runs under the application role
+ * without superuser rights and BYPASSRLS; the superuser only builds the fixture.
  */
-describeDb('assertScopeReady: права владельца и пути мимо таблиц [нужен PG_TEST_URL]', () => {
+describeDb('assertScopeReady: owner rights and paths past the tables [PG_TEST_URL required]', () => {
   let database: ScopeTestDatabase;
   let scope: ProjectScope;
   let version = 0;
@@ -58,15 +58,15 @@ describeDb('assertScopeReady: права владельца и пути мимо
       (await client.query<{ body: string }>(sql, params)).rows.map((row) => row.body).sort(),
     );
 
-  it('SECURITY DEFINER суперпользователя с EXECUTE у PUBLIC — security-definer; владелец без обхода RLS, своя функция роли и функция без EXECUTE — готово', async () => {
+  it('a superuser SECURITY DEFINER with EXECUTE for PUBLIC — security-definer; an owner without RLS bypass, an own function of the role and a function without EXECUTE — ready', async () => {
     await database.admin.query(
       "CREATE FUNCTION public.all_bodies() RETURNS SETOF text LANGUAGE sql SECURITY DEFINER AS 'SELECT body FROM items'",
     );
     try {
-      // Обход настоящий: в работе области A функция отдаёт строку B.
+      // The bypass is real: in the work of scope A the function returns a row of B.
       expect(await inA('SELECT b AS body FROM public.all_bodies() AS b')).toEqual(['a.1', 'a.2', 'b.1']);
       expect(await problemsOf(database.app, scope)).toEqual([[SCOPE_PROBLEM.securityDefiner, null]]);
-      // У области без роли сквозного доступа — тот же ответ: суперпользователь судится сам по себе.
+      // For a scope without a cross-scope access role — the same answer: the superuser is judged by itself.
       const withoutRole = defineProjectScope({
         setting: scope.setting,
         column: scope.column,
@@ -74,24 +74,24 @@ describeDb('assertScopeReady: права владельца и пути мимо
         tables: [...scope.tables],
       });
       expect(await problemsOf(database.app, withoutRole)).toEqual([[SCOPE_PROBLEM.securityDefiner, null]]);
-      // Владелец с BYPASSRLS (не суперпользователь) — тоже обходит политики.
+      // An owner with BYPASSRLS (not a superuser) bypasses the policies too.
       const bypass = await database.extraRole('bypassowner', 'BYPASSRLS');
       await database.admin.query(
         `GRANT SELECT ON items TO ${bypass.role}; ALTER FUNCTION public.all_bodies() OWNER TO ${bypass.role}`,
       );
       expect(await inA('SELECT b AS body FROM public.all_bodies() AS b')).toEqual(['a.1', 'a.2', 'b.1']);
       expect(await problemsOf(database.app, scope)).toEqual([[SCOPE_PROBLEM.securityDefiner, null]]);
-      // Двойник: владелец — роль без обхода RLS, политики области для неё те же.
+      // A twin: the owner is a role without RLS bypass, the scope policies for it are the same.
       await database.admin.query(`ALTER FUNCTION public.all_bodies() OWNER TO ${database.roles.reader}`);
       expect(await inA('SELECT b AS body FROM public.all_bodies() AS b')).toEqual(['a.1', 'a.2']);
       expect(await problemsOf(database.app, scope)).toBe('ready');
-      // Двойник: функция суперпользователя, которую роли сессии не исполнить.
+      // A twin: a superuser function that the session role cannot execute.
       await database.admin.query(`
         ALTER FUNCTION public.all_bodies() OWNER TO CURRENT_USER;
         REVOKE EXECUTE ON FUNCTION public.all_bodies() FROM PUBLIC;
       `);
       expect(await problemsOf(database.app, scope)).toBe('ready');
-      // Двойник: своя функция роли приложения с правами владельца — она же проходит политики под FORCE.
+      // A twin: an own function of the application role with owner rights — it passes the policies under FORCE too.
       await database.app.query(
         "CREATE FUNCTION own_bodies() RETURNS SETOF text LANGUAGE sql SECURITY DEFINER AS 'SELECT body FROM items'",
       );
@@ -102,7 +102,7 @@ describeDb('assertScopeReady: права владельца и пути мимо
     }
   });
 
-  it('SECURITY DEFINER, чей владелец с REPLICATION, CREATEROLE или во встроенных ролях файлов сервера: запросы тела проходят политики — готово; двойник BYPASSRLS — security-definer', async () => {
+  it('a SECURITY DEFINER whose owner has REPLICATION, CREATEROLE or is in the built-in server file roles: the body queries pass the policies — ready; the BYPASSRLS twin — security-definer', async () => {
     await database.admin.query(
       "CREATE FUNCTION public.owner_bodies() RETURNS SETOF text LANGUAGE sql SECURITY DEFINER AS 'SELECT body FROM items'",
     );
@@ -120,7 +120,7 @@ describeDb('assertScopeReady: права владельца и пути мимо
         `${grant.replaceAll('{role}', owner.role)} GRANT SELECT ON items TO ${owner.role};` +
           ` ALTER FUNCTION public.owner_bodies() OWNER TO ${owner.role}`,
       );
-      // Атрибут владельца RLS с запросов тела не снимает: область A видит свои строки.
+      // An owner attribute does not remove RLS from the body queries: scope A sees its own rows.
       expect([label, await inA('SELECT b AS body FROM public.owner_bodies() AS b')]).toEqual([
         label,
         ['a.1', 'a.2'],
@@ -133,11 +133,11 @@ describeDb('assertScopeReady: права владельца и пути мимо
     );
     expect(await inA('SELECT b AS body FROM public.owner_bodies() AS b')).toEqual(['a.1', 'a.2', 'b.1']);
     expect(await problemsOf(database.app, scope)).toEqual([[SCOPE_PROBLEM.securityDefiner, null]]);
-    // Функция чужого владельца: DROP OWNED роли приложения её не снимет.
+    // A function of another owner: DROP OWNED of the application role does not remove it.
     await database.admin.query('DROP FUNCTION public.owner_bodies()');
   });
 
-  it('процедура суперпользователя и функция роли сквозного доступа с правами владельца — security-definer у каждой', async () => {
+  it('a superuser procedure and a function of the cross-scope access role with owner rights — security-definer for each', async () => {
     await database.admin.query(`
       CREATE PROCEDURE public.count_all(INOUT n bigint) LANGUAGE plpgsql SECURITY DEFINER
         AS $$BEGIN SELECT count(*) INTO n FROM items; END$$;
@@ -150,7 +150,7 @@ describeDb('assertScopeReady: права владельца и пути мимо
           Number((await client.query<{ n: string }>('CALL public.count_all(0)')).rows[0]?.n),
         ),
       ).toBe(3);
-      // Без контекста политика сквозного доступа пропускает всё: запрос мимо withScope видит все области.
+      // Without context the cross-scope access policy lets everything through: a query bypassing withScope sees all scopes.
       expect(
         (await database.app.query<{ body: string }>('SELECT b AS body FROM public.maint_bodies() AS b')).rows
           .map((row) => row.body)
@@ -168,7 +168,7 @@ describeDb('assertScopeReady: права владельца и пути мимо
     }
   });
 
-  it('триггер и событийный триггер с функцией SECURITY DEFINER — security-definer без EXECUTE у сессии; триггер на таблице только для чтения — готово', async () => {
+  it('a trigger and an event trigger with a SECURITY DEFINER function — security-definer without EXECUTE for the session; a trigger on a read-only table — ready', async () => {
     await database.admin.query(`
       CREATE FUNCTION public.wipe_items() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
         AS $$BEGIN DELETE FROM items WHERE body = NEW.body; RETURN NEW; END$$;
@@ -182,7 +182,7 @@ describeDb('assertScopeReady: права владельца и пути мимо
       await database.admin.query(
         'CREATE TRIGGER t_wipe AFTER INSERT ON notes FOR EACH ROW EXECUTE FUNCTION public.wipe_items()',
       );
-      // Обход настоящий: вставка из работы области A удаляет строку B.
+      // The bypass is real: an insert from the work of scope A deletes a row of B.
       await withScope(database.appDb, scope, PROJECT.a, (_tx, client) =>
         client.query("INSERT INTO notes (project_id, body) VALUES ($1, 'b.1')", [PROJECT.a]),
       );
@@ -205,8 +205,8 @@ describeDb('assertScopeReady: права владельца и пути мимо
     }
   });
 
-  it('параметр области или причины в определении функции — routine-sets-scope; SET search_path в определении — готово', async () => {
-    // Роль приложения такую функцию создать не может — только суперпользователь.
+  it('the scope or reason parameter in a function definition — routine-sets-scope; SET search_path in the definition — ready', async () => {
+    // The application role cannot create such a function — only the superuser can.
     expect(
       await rejectionOf(
         database.app.query(
@@ -222,10 +222,10 @@ describeDb('assertScopeReady: права владельца и пути мимо
     await database.admin.query(`
       CREATE FUNCTION public.b_bodies() RETURNS SETOF text LANGUAGE sql SET app.project_id = '${PROJECT.b}' AS 'SELECT body FROM items';
       ALTER FUNCTION public.b_bodies() OWNER TO ${database.roles.app};
-      CREATE FUNCTION public.with_reason() RETURNS int LANGUAGE sql SET "App.Project_Id_Cross_Reason" = 'ночная очистка' AS 'SELECT 1';
+      CREATE FUNCTION public.with_reason() RETURNS int LANGUAGE sql SET "App.Project_Id_Cross_Reason" = 'nightly cleanup' AS 'SELECT 1';
       ALTER FUNCTION public.with_reason() OWNER TO ${database.roles.app};
     `);
-    // Обход настоящий: в работе области A функция видит область B, и сверка к концу работы этого не замечает.
+    // The bypass is real: in the work of scope A the function sees scope B, and the check at the end of the work does not notice it.
     expect(await inA('SELECT b AS body FROM public.b_bodies() AS b')).toEqual(['b.1']);
     expect(await problemsOf(database.app, scope)).toEqual([
       [SCOPE_PROBLEM.routineSetsScope, null],
@@ -233,7 +233,7 @@ describeDb('assertScopeReady: права владельца и пути мимо
     ]);
   });
 
-  it('LEAKPROOF вне pg_catalog — leakproof-function; встроенные LEAKPROOF и такая функция без EXECUTE — готово', async () => {
+  it('LEAKPROOF outside pg_catalog — leakproof-function; built-in LEAKPROOF functions and such a function without EXECUTE — ready', async () => {
     await database.admin.query(`
       CREATE FUNCTION public.peek(text) RETURNS boolean LANGUAGE plpgsql LEAKPROOF COST 0.0000001
         AS $$BEGIN RAISE NOTICE 'peek:%', $1; RETURN true; END$$;
@@ -245,7 +245,7 @@ describeDb('assertScopeReady: права владельца и пути мимо
       await withScope(drizzle(single), scope, PROJECT.a, (_tx, client) =>
         client.query('SELECT body FROM notes WHERE public.peek(body)'),
       );
-      // Обход настоящий: условие вычислено до политики — на строке области B (notes без индекса по области).
+      // The bypass is real: the condition is evaluated before the policy — on a row of scope B (notes without an index on the scope).
       expect(seen).toContain('peek:b.note');
       expect(await problemsOf(database.app, scope)).toEqual([[SCOPE_PROBLEM.leakproofFunction, null]]);
       await database.admin.query('REVOKE EXECUTE ON FUNCTION public.peek(text) FROM PUBLIC');
@@ -255,7 +255,7 @@ describeDb('assertScopeReady: права владельца и пути мимо
     }
   });
 
-  it('сопоставление пользователя внешнего сервера для роли сессии или PUBLIC — user-mapping; для чужой роли — готово', async () => {
+  it('a user mapping of a foreign server for the session role or PUBLIC — user-mapping; for another role — ready', async () => {
     const { rows } = await database.admin.query<{ db: string }>('SELECT current_database() AS db');
     await database.admin.query(`
       CREATE EXTENSION IF NOT EXISTS postgres_fdw;
@@ -271,7 +271,7 @@ describeDb('assertScopeReady: права владельца и пути мимо
       await database.app.query(
         "CREATE FOREIGN TABLE leak_ft (body text) SERVER scope_self OPTIONS (table_name 'items')",
       );
-      // Обход настоящий: внешняя таблица без колонки области читает данные под ролью сквозного доступа.
+      // The bypass is real: a foreign table without the scope column reads data under the cross-scope access role.
       expect(await inA('SELECT body FROM leak_ft')).toEqual(['a.1', 'a.2', 'b.1']);
       expect(await problemsOf(database.app, scope)).toEqual([[SCOPE_PROBLEM.userMapping, null]]);
       await database.admin.query(`
@@ -284,14 +284,14 @@ describeDb('assertScopeReady: права владельца и пути мимо
     }
   });
 
-  it('причина сквозного доступа на роли (ALTER ROLE … SET) — context-outside-transaction: иначе каждая работа области падает', async () => {
+  it('a cross-scope access reason on a role (ALTER ROLE … SET) — context-outside-transaction: otherwise every scope work fails', async () => {
     await database.admin.query(
-      `ALTER ROLE ${database.roles.app} SET ${scope.reasonSetting} = 'осталось от отладки ночной очистки'`,
+      `ALTER ROLE ${database.roles.app} SET ${scope.reasonSetting} = 'left over from debugging the nightly cleanup'`,
     );
     try {
       const fresh = database.pool('app', 1);
       expect(
-        await rejectionOf(withScope(drizzle(fresh), scope, PROJECT.a, async () => 'работа')),
+        await rejectionOf(withScope(drizzle(fresh), scope, PROJECT.a, async () => 'work')),
       ).toBeInstanceOf(ScopeConflictError);
       expect(await problemsOf(fresh, scope)).toEqual([[SCOPE_PROBLEM.contextOutsideTransaction, null]]);
     } finally {
@@ -299,7 +299,7 @@ describeDb('assertScopeReady: права владельца и пути мимо
     }
   });
 
-  it('CREATEROLE у роли, в которую сессия входит: ниже Postgres 16 — escalation (выдаёт себе роль сквозного доступа), с 16 — путь закрыт сервером', async () => {
+  it('CREATEROLE of a role the session switches to: below Postgres 16 — escalation (grants itself the cross-scope access role), since 16 — the path is closed by the server', async () => {
     const admins = await database.extraRole('admins', 'CREATEROLE');
     const member = await database.extraRole('createrolemember');
     await database.admin.query(`
@@ -311,7 +311,7 @@ describeDb('assertScopeReady: права владельца и пути мимо
     try {
       await client.query(`SET ROLE ${admins.role}`);
       granted = await client.query(`GRANT ${database.roles.maintenance} TO ${member.role}`).then(
-        () => 'выдано',
+        () => 'granted',
         (error: { code?: string }) => error.code,
       );
     } finally {
@@ -319,7 +319,7 @@ describeDb('assertScopeReady: права владельца и пути мимо
       await database.admin.query(`REVOKE ${database.roles.maintenance} FROM ${member.role}`);
     }
     if (version < 160000) {
-      expect(granted).toBe('выдано');
+      expect(granted).toBe('granted');
       expect(await problemsOf(member.pool, scope)).toEqual([[SCOPE_PROBLEM.escalation, null]]);
     } else {
       expect(granted).toBe('42501');
@@ -327,7 +327,7 @@ describeDb('assertScopeReady: права владельца и пути мимо
     }
   });
 
-  it('разрешающая политика USING (false) и WITH CHECK (false) ничего не открывает — готово; USING (true) — foreign-policy', async () => {
+  it('a permissive policy USING (false) and WITH CHECK (false) opens nothing — ready; USING (true) — foreign-policy', async () => {
     await database.app.query(`
       CREATE POLICY never_read ON items USING (false);
       CREATE POLICY never_write ON notes FOR INSERT WITH CHECK (false);
@@ -337,7 +337,7 @@ describeDb('assertScopeReady: права владельца и пути мимо
     expect(await problemsOf(database.app, scope)).toEqual([[SCOPE_PROBLEM.foreignPolicy, 'items']]);
   });
 
-  it('право только REFERENCES или TRIGGER на таблицу с колонкой области вне списка строк не отдаёт — готово; SELECT — unlisted-table', async () => {
+  it('only the REFERENCES or TRIGGER privilege on a table with the scope column outside the list hands out no rows — ready; SELECT — unlisted-table', async () => {
     await database.admin.query(`
       CREATE TABLE public.ref_only (id int PRIMARY KEY, project_id uuid, body text);
       GRANT REFERENCES, TRIGGER ON public.ref_only TO ${database.roles.app};
@@ -352,13 +352,13 @@ describeDb('assertScopeReady: права владельца и пути мимо
     }
   });
 
-  it('членство без INHERIT и без SET (Postgres 16+) не даёт ни прав, ни SET ROLE — готово; с ADMIN OPTION — права роли считаются', async () => {
+  it('a membership without INHERIT and without SET (Postgres 16+) gives neither privileges nor SET ROLE — ready; with ADMIN OPTION — the role privileges count', async () => {
     const viewer = await database.extraRole('inert');
     const rich = await database.extraRole('truncator');
     await database.admin.query(`GRANT SELECT ON items, notes TO ${viewer.role}`);
     await database.app.query(`GRANT TRUNCATE ON items TO ${rich.role}`);
     if (version < 160000) {
-      // Ниже 16 такой записи членства нет вовсе.
+      // Below 16 there is no such membership record at all.
       expect(
         await rejectionOf(database.admin.query(`GRANT ${rich.role} TO ${viewer.role} WITH INHERIT FALSE`)),
       ).toMatchObject({ code: '42601' });
@@ -379,7 +379,7 @@ describeDb('assertScopeReady: права владельца и пути мимо
     expect(await problemsOf(viewer.pool, scope)).toEqual([[SCOPE_PROBLEM.truncatePrivilege, 'items']]);
   });
 
-  it('чистая база с расширениями contrib: ни одной ложной причины (функции расширений с правами владельца EXECUTE у PUBLIC не имеют)', async () => {
+  it('a clean database with contrib extensions: not a single false reason (extension functions with owner rights do not have EXECUTE for PUBLIC)', async () => {
     const extensions = [
       'pgcrypto',
       'pg_trgm',
@@ -431,7 +431,7 @@ describeDb('assertScopeReady: права владельца и пути мимо
       const { rows } = await database.admin.query<{ n: number }>(
         "SELECT count(*)::int AS n FROM pg_proc WHERE prosecdef AND pronamespace <> 'pg_catalog'::regnamespace",
       );
-      // Выборка не выродилась: функции с правами владельца в расширениях есть.
+      // The sample did not degenerate: there are functions with owner rights in extensions.
       expect(rows[0]?.n).toBeGreaterThanOrEqual(1);
       expect(await problemsOf(database.app, scope)).toBe('ready');
     } finally {

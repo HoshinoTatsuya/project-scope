@@ -4,11 +4,11 @@ import { policyTail } from './policy-tail';
 import { sqlObjectName } from './sql-object-name';
 
 /**
- * Предложения политики после `CREATE POLICY имя ON таблица` (или изменения
- * после `ALTER POLICY имя ON таблица`) — по ТЕКСТУ с литералами, по порядку
- * грамматики: `AS`, `FOR`, `TO`, `USING (…)`, `WITH CHECK (…)`. `base` —
- * прежняя форма для ALTER POLICY: не названное предложение остаётся прежним.
- * Текст, который разбор не понял целиком, — null: «не разобрал» не «та».
+ * The policy clauses after `CREATE POLICY name ON table` (or the changes
+ * after `ALTER POLICY name ON table`) — by the TEXT with literals, in the order of the
+ * grammar: `AS`, `FOR`, `TO`, `USING (…)`, `WITH CHECK (…)`. `base` is the
+ * previous form for ALTER POLICY: a clause that is not named stays as before.
+ * Text that the parser did not understand as a whole is null: "did not parse" is not "the right one".
  */
 export function policyForm(tail: string, base?: PolicyForm): PolicyForm | null {
   let rest = tail.trim();

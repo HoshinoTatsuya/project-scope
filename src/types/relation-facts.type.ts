@@ -1,32 +1,32 @@
 /**
- * Отношение каталога, которое касается области: таблица списка, её секция или
- * наследник, любое отношение с колонкой области, представление над ними.
+ * A catalog relation that concerns the scope: a listed table, its partition or
+ * child, any relation with the scope column, a view over them.
  */
 export interface RelationFacts {
   oid: string;
-  /** Имя так, как его печатает `regclass` (схема — если её нет в search_path). */
+  /** The name as `regclass` prints it (with the schema if it is not in search_path). */
   display: string;
   kind: string;
-  /** Имя из списка области, если отношение — таблица списка. */
+  /** The name from the scope list, if the relation is a listed table. */
   listed: string | null;
-  /** Таблица списка, секцией или наследником которой отношение является. */
+  /** The listed table of which the relation is a partition or a child. */
   root: string | null;
-  /** Предок по наследованию таблицы списка или её секции, сам вне защиты. */
+  /** An inheritance ancestor of a listed table or of its partition, itself outside the protection. */
   ancestor: boolean;
-  /** Владелец — сама роль сессии (`current_user` или `session_user`). */
+  /** The owner is the session role itself (`current_user` or `session_user`). */
   session_owned: boolean;
   rls: boolean;
   forced: boolean;
-  /** Роль сессии (текущая или роль входа) — владелец или член роли-владельца. */
+  /** The session role (the current one or the login role) is the owner or a member of the owner role. */
   owned: boolean;
-  /** Тип колонки области (`regtype`: без модификатора длины, домен — своим именем). */
+  /** The scope column type (`regtype`: without the length modifier, a domain by its own name). */
   column_type: string | null;
-  /** Колация колонки области детерминирована (null — тип без колации). */
+  /** The collation of the scope column is deterministic (null means a type without a collation). */
   deterministic: boolean | null;
-  /** Значение `security_invoker` из параметров представления ('' — не задано). */
+  /** The value of `security_invoker` from the view parameters ('' means not set). */
   invoker: string;
-  /** Право TRUNCATE у роли, в которую сессия может войти. */
+  /** The TRUNCATE privilege of a role the session can switch to. */
   truncate: boolean;
-  /** Хоть одно право на данные (таблицы или колонки) у роли, в которую сессия может войти. */
+  /** At least one data privilege (tables or columns) of a role the session can switch to. */
   accessible: boolean;
 }

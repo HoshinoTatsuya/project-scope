@@ -1,8 +1,8 @@
 import { deepFreeze } from '../deep-freeze';
 
-/** Коды SQLSTATE, по которым пакет принимает решения. */
+/** SQLSTATE codes by which the package makes decisions. */
 export const SQL_STATE = {
-  /** Транзакция прервана ошибкой: COMMIT станет откатом. */
+  /** The transaction is aborted by an error: COMMIT becomes a rollback. */
   inFailedTransaction: '25P02',
 } as const;
 

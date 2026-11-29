@@ -16,7 +16,7 @@ import type { ProjectScope } from '../types/project-scope.type';
 import type { ScopeColumnType } from '../types/scope-column-type.type';
 import { assertScopeReady } from './assert-scope-ready';
 
-describeDb('assertScopeReady: изоляция действует для роли пула [нужен PG_TEST_URL]', () => {
+describeDb('assertScopeReady: the isolation works for the pool role [PG_TEST_URL required]', () => {
   let database: ScopeTestDatabase;
   let counter = 0;
 
@@ -26,8 +26,8 @@ describeDb('assertScopeReady: изоляция действует для рол�
   afterAll(async () => {
     await database?.drop();
   });
-  // Проверка судит ВЕСЬ каталог: таблица прошлого теста с колонкой области была бы
-  // «вне списка» для следующего. Каждый тест начинает с пустой базы.
+  // The check judges the WHOLE catalog: a table of the previous test with the scope column would be
+  // "outside the list" for the next one. Each test starts from an empty database.
   afterEach(async () => {
     await database.admin.query(`DROP OWNED BY ${database.roles.app}`);
   });
@@ -41,7 +41,7 @@ describeDb('assertScopeReady: изоляция действует для рол�
       maintenanceRole: database.roles.maintenance,
     });
 
-  /** Новая таблица роли приложения; `protect` — SQL защиты (по умолчанию — из пакета). */
+  /** A new table of the application role; `protect` is the protection SQL (by default from the package). */
   const table = async (
     protect: (scope: ProjectScope, name: string) => string = (scope) => scopePolicySql(scope),
     column = 'project_id uuid NOT NULL',
@@ -52,19 +52,19 @@ describeDb('assertScopeReady: изоляция действует для рол�
     const scope = scopeOf([name], columnType);
     await database.app.query(`CREATE TABLE ${name} (id serial PRIMARY KEY, ${column})`);
     await database.app.query(protect(scope, name));
-    // Право TRUNCATE владельца снимается и там, где защита написана руками: этот набор — о политиках.
+    // The owner's TRUNCATE privilege is removed also where the protection is written by hand: this suite is about policies.
     await database.app.query(`REVOKE TRUNCATE ON ${name} FROM CURRENT_USER`);
     await database.app.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ${name} TO ${database.roles.reader}`);
     return { name, scope };
   };
 
-  it('защита из пакета: готово и для владельца таблиц, и для роли с GRANT', async () => {
+  it('the protection from the package: ready both for the table owner and for a role with GRANT', async () => {
     const { scope } = await table();
     expect(await problemsOf(database.app, scope)).toEqual('ready');
     expect(await problemsOf(database.reader, scope)).toEqual('ready');
   });
 
-  it('политика в форме drizzle-kit (TO public) совпадает с эталоном', async () => {
+  it('a policy in the drizzle-kit form (TO public) equals the reference', async () => {
     const { scope } = await table(
       (s, name) =>
         `ALTER TABLE "${name}" ENABLE ROW LEVEL SECURITY; ALTER TABLE "${name}" FORCE ROW LEVEL SECURITY; ` +
@@ -73,7 +73,7 @@ describeDb('assertScopeReady: изоляция действует для рол�
     expect(await problemsOf(database.app, scope)).toEqual('ready');
   });
 
-  it('под суперпользователем изоляция не проверяется: он видит все строки, и проверка это ловит', async () => {
+  it('under a superuser the isolation is not checked: it sees all rows, and the check catches this', async () => {
     const scope = defineProjectScope({
       setting: 'app.project_id',
       column: 'project_id',
@@ -81,7 +81,7 @@ describeDb('assertScopeReady: изоляция действует для рол�
       tables: ['items', 'notes'],
     });
     await createScopeTables(database, scope);
-    // Набор под суперпользователем был бы зелёным при любой политике: без контекста он видит всё.
+    // A suite under a superuser would be green with any policy: without context it sees everything.
     expect(await bodiesOf(database.admin, 'items')).toEqual(['a.1', 'a.2', 'b.1']);
     expect(await bodiesOf(database.app, 'items')).toEqual([]);
     expect(await problemsOf(database.admin, scope)).toEqual([
@@ -93,7 +93,7 @@ describeDb('assertScopeReady: изоляция действует для рол�
     expect(await problemsOf(database.app, scope)).toEqual('ready');
   });
 
-  it('BYPASSRLS, членство в роли с BYPASSRLS и в роли сквозного доступа — отказ', async () => {
+  it('BYPASSRLS, membership in a role with BYPASSRLS and in the cross-scope access role — a refusal', async () => {
     const { scope } = await table();
     const bypass = await database.extraRole('bypass', 'BYPASSRLS');
     const member = await database.extraRole('member');
@@ -102,19 +102,19 @@ describeDb('assertScopeReady: изоляция действует для рол�
     await database.admin.query(`GRANT ${database.roles.maintenance} TO ${maintenanceMember.role}`);
     expect(await problemsOf(bypass.pool, scope)).toEqual([[SCOPE_PROBLEM.bypassRls, null]]);
     expect(await problemsOf(member.pool, scope)).toEqual([[SCOPE_PROBLEM.escalation, null]]);
-    // Политика сквозного доступа — своя (эталонной формы): причина — сама роль, а не «чужая политика».
+    // The cross-scope access policy is its own (of the reference form): the reason is the role itself, not "a foreign policy".
     expect(await problemsOf(maintenanceMember.pool, scope)).toEqual([
       [SCOPE_PROBLEM.memberOfMaintenanceRole, null],
     ]);
     expect(await problemsOf(database.maintenance, scope)).toEqual([[SCOPE_PROBLEM.maintenanceRole, null]]);
   });
 
-  it('контекст области вне транзакции (сессионный SET остался на соединении) — отказ', async () => {
+  it('a scope context outside a transaction (a session SET stayed on the connection) — a refusal', async () => {
     const { scope } = await table();
     const single = database.pool('app', 1);
     await single.query("SET app.project_id = '0a0a0a0a-0000-4000-8000-00000000000a'");
     expect(await problemsOf(single, scope)).toEqual([[SCOPE_PROBLEM.contextOutsideTransaction, null]]);
-    // Значение области в текст отказа не попадает: он уходит в логи.
+    // The scope value does not get into the refusal text: it goes to logs.
     await expect(assertScopeReady(single, scope)).rejects.toThrow(
       expect.objectContaining({ message: expect.not.stringContaining('0a0a0a0a') }),
     );
@@ -122,7 +122,7 @@ describeDb('assertScopeReady: изоляция действует для рол�
     expect(await problemsOf(single, scope)).toEqual('ready');
   });
 
-  it('нет таблицы; RLS выключен и политики нет', async () => {
+  it('no table; RLS is off and there is no policy', async () => {
     expect(await problemsOf(database.app, scopeOf(['absent']))).toEqual([
       [SCOPE_PROBLEM.tableMissing, 'absent'],
     ]);
@@ -133,7 +133,7 @@ describeDb('assertScopeReady: изоляция действует для рол�
     ]);
   });
 
-  it('без FORCE: владелец — owner-without-force, роль с GRANT — rls-not-forced', async () => {
+  it('without FORCE: the owner gets owner-without-force, a role with GRANT gets rls-not-forced', async () => {
     const { name, scope } = await table(
       (s, n) => `${scopePolicySql(s)} ALTER TABLE ${n} NO FORCE ROW LEVEL SECURITY;`,
     );
@@ -141,14 +141,14 @@ describeDb('assertScopeReady: изоляция действует для рол�
     expect(await problemsOf(database.reader, scope)).toEqual([[SCOPE_PROBLEM.rlsNotForced, name]]);
   });
 
-  it('политика не та: пропускает при пустом контексте, без WITH CHECK, WITH CHECK (true), не ALL, RESTRICTIVE, не на роль', async () => {
+  it('the wrong policy: passes with an empty context, without WITH CHECK, WITH CHECK (true), not ALL, RESTRICTIVE, not for the role', async () => {
     const both = (s: ProjectScope) => `USING (${scopePredicateSql(s)}) WITH CHECK (${scopePredicateSql(s)})`;
     const variants = [
       (s: ProjectScope) =>
         `USING (current_setting('app.project_id', true) IS NULL OR ${scopePredicateSql(s)}) WITH CHECK (${scopePredicateSql(s)})`,
       (s: ProjectScope) => `USING (${scopePredicateSql(s)})`,
       (s: ProjectScope) => `USING (${scopePredicateSql(s)}) WITH CHECK (true)`,
-      // Выражения совпадают с эталоном — отличие только в команде, виде или ролях.
+      // The expressions equal the reference — the difference is only in the command, the kind or the roles.
       (s: ProjectScope) => `FOR UPDATE ${both(s)}`,
       (s: ProjectScope) => `AS RESTRICTIVE ${both(s)}`,
       (s: ProjectScope) => `TO ${database.roles.reader} ${both(s)}`,
@@ -167,7 +167,7 @@ describeDb('assertScopeReady: изоляция действует для рол�
     }
   });
 
-  it('чужая разрешающая политика на роль — отказ; ограничивающая и чужой роли — нет', async () => {
+  it('a foreign permissive policy for the role — a refusal; a restrictive one and one for another role — not', async () => {
     const open = await table((s, n) => `${scopePolicySql(s)} CREATE POLICY open_all ON ${n} USING (true);`);
     expect(await problemsOf(database.app, open.scope)).toEqual([[SCOPE_PROBLEM.foreignPolicy, open.name]]);
     await database.app.query(`DROP TABLE ${open.name}`);
@@ -182,12 +182,12 @@ describeDb('assertScopeReady: изоляция действует для рол�
     ]);
   });
 
-  it('колонка области не того типа — отказ', async () => {
+  it('a scope column of the wrong type — a refusal', async () => {
     const { name, scope } = await table(undefined, 'project_id integer NOT NULL', SCOPE_COLUMN_TYPE.bigint);
     expect(await problemsOf(database.app, scope)).toEqual([[SCOPE_PROBLEM.columnMismatch, name]]);
   });
 
-  it('секция без защиты — отказ по секции: запрос прямо к ней проходит её политики, а не родителя', async () => {
+  it('a partition without protection — a refusal for the partition: a query directly to it passes its policies, not the parent', async () => {
     counter += 1;
     const name = `t${counter}`;
     const scope = scopeOf([name]);
@@ -209,7 +209,7 @@ describeDb('assertScopeReady: изоляция действует для рол�
     expect(await problemsOf(database.app, scope)).toEqual('ready');
   });
 
-  it('проверку не выполнить (нет права TEMP для эталона) — отказ undetermined, а не «готово»', async () => {
+  it('the check cannot be performed (no TEMP privilege for the reference) — an undetermined refusal, not "ready"', async () => {
     const { scope } = await table();
     const { rows } = await database.admin.query<{ name: string }>('SELECT current_database() AS name');
     const name = rows[0]?.name as string;
@@ -223,14 +223,14 @@ describeDb('assertScopeReady: изоляция действует для рол�
   });
 
   /**
-   * Класс «выданное соединение без обработчика 'error'»: pg-pool снимает свой
-   * обработчик, пока соединение выдано, и обрыв сервером между запросами
-   * проверки (`pg_terminate_backend`, `idle_session_timeout`) давал
-   * необработанное 'error' — процесс падал. Окно делается детерминированным:
-   * проверка держит первое соединение и ждёт второе (`canonicalFrom` из пула,
-   * занятого тестом), и в этот момент первое соединение обрывается.
+   * The class "a handed-out connection without an 'error' handler": pg-pool removes its
+   * handler while the connection is handed out, and a termination by the server between the
+   * check queries (`pg_terminate_backend`, `idle_session_timeout`) gave an
+   * unhandled 'error' — the process crashed. The window is made deterministic:
+   * the check holds the first connection and waits for the second (`canonicalFrom` from a pool
+   * occupied by the test), and at this moment the first connection is terminated.
    */
-  it('сервер оборвал выданное соединение между запросами — отказ undetermined, процесс жив, соединение не вернулось в пул', async () => {
+  it('the server terminated a handed-out connection between queries — an undetermined refusal, the process is alive, the connection did not return to the pool', async () => {
     const { scope } = await table();
     const applicationName = `scope-ready-${counter}`;
     const probe = new Pool({
@@ -245,7 +245,7 @@ describeDb('assertScopeReady: изоляция действует для рол�
         () => null,
         (reason: unknown) => reason,
       );
-      // Проверка дошла до второго соединения и ждёт его: первое выдано и без запроса.
+      // The check reached the second connection and waits for it: the first one is handed out and idle.
       for (let i = 0; i < 100 && reference.waitingCount === 0; i++) {
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
@@ -262,7 +262,7 @@ describeDb('assertScopeReady: изоляция действует для рол�
           terminated += 1;
         }
       }
-      // Контроль фикстуры: оборвано ровно соединение проверки, пока оно выдано.
+      // A fixture control: exactly the check connection was terminated while it was handed out.
       expect(terminated).toBe(1);
       await new Promise((resolve) => setTimeout(resolve, 300));
       blocker.release();
@@ -271,7 +271,7 @@ describeDb('assertScopeReady: изоляция действует для рол�
       expect((error as ScopeNotReadyError).problems.map((problem) => problem.code)).toContain(
         SCOPE_PROBLEM.undetermined,
       );
-      // Оборванное соединение уничтожено, а не возвращено в пул.
+      // The terminated connection is destroyed, not returned to the pool.
       expect(probe.totalCount).toBe(0);
     } finally {
       await probe.end();
@@ -279,7 +279,7 @@ describeDb('assertScopeReady: изоляция действует для рол�
     }
   }, 30_000);
 
-  it('обработчик обрыва снимается при возврате: соединение пула после проверок — без чужих обработчиков', async () => {
+  it('the termination handler is removed on return: the pool connection after the checks has no foreign handlers', async () => {
     const { scope } = await table();
     const probe = new Pool({ connectionString: database.urls.app, max: 1 });
     try {
@@ -287,7 +287,7 @@ describeDb('assertScopeReady: изоляция действует для рол�
       expect(await problemsOf(probe, scope)).toEqual('ready');
       const client = await probe.connect();
       try {
-        // Контроль: это то же соединение, через которое шли обе проверки.
+        // Control: this is the same connection through which both checks went.
         expect(probe.totalCount).toBe(1);
         expect(client.listenerCount('error')).toBe(0);
       } finally {
@@ -298,7 +298,7 @@ describeDb('assertScopeReady: изоляция действует для рол�
     }
   });
 
-  it('отказ перечисляет все причины сразу, текстом и кодами', async () => {
+  it('the refusal lists all reasons at once, as text and as codes', async () => {
     const { name } = await table(() => 'SELECT 1');
     const error = await assertScopeReady(database.admin, scopeOf([name, 'absent'])).then(
       () => null,

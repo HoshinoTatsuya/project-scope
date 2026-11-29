@@ -1,7 +1,7 @@
 import { deepFreeze } from '../deep-freeze';
 import { SCOPE_COLUMN_TYPE } from './scope-column-type.constant';
 
-/** Форма значения области по типу колонки — проверяется до запроса. */
+/** The shape of a scope value by the column type — checked before the query. */
 export const SCOPE_ID_FORMAT = {
   uuid: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
   integer: /^-?(?:0|[1-9][0-9]*)$/,

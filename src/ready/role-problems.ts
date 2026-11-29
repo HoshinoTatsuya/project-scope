@@ -9,22 +9,22 @@ import type { ScopeProblem } from '../types/scope-problem.type';
 import { reachableRolesSql } from './reachable-roles-sql';
 
 /**
- * Роли сессии: суперпользователь и BYPASSRLS политики не проходят; REPLICATION
- * читает строки всех областей слотом логического декодирования; роль, входящая
- * в такую (в роль сквозного доступа, во встроенную роль доступа к файлам и
- * программам сервера), снимает изоляцию одним `SET ROLE` или
- * `COPY … FROM PROGRAM`; CREATEROLE на Postgres ниже 16 выдаёт членство в
- * любой роли без суперправ; EXECUTE на функции чтения файлов сервера
- * (`SERVER_FILE_FUNCTIONS`) читает файлы таблиц.
+ * The session roles: a superuser and BYPASSRLS do not pass the policies; REPLICATION
+ * reads the rows of all scopes with a logical decoding slot; a role that is a member
+ * of such a role (of the cross-scope access role, of a built-in role of access to server files and
+ * programs) removes isolation with one `SET ROLE` or
+ * `COPY … FROM PROGRAM`; CREATEROLE on Postgres below 16 grants membership in
+ * any role without superuser rights; EXECUTE on functions that read server files
+ * (`SERVER_FILE_FUNCTIONS`) reads table files.
  *
- * Проверяются ОБЕ роли — `current_user` и `session_user`: вход под одной ролью
- * с `ALTER ROLE вход SET role = приложение` даёт сессию, где запросы идут под
- * ролью приложения, а `SET ROLE NONE` возвращает к роли входа со всеми её
- * атрибутами.
+ * BOTH roles are checked — `current_user` and `session_user`: a login under one role
+ * with `ALTER ROLE login SET role = application` gives a session where queries go under
+ * the application role, and `SET ROLE NONE` returns to the login role with all its
+ * attributes.
  *
- * Запрос идёт на соединении ВНЕ транзакции: заданный там контекст области — это
- * сессионный SET или `ALTER ROLE/DATABASE … SET`, и тогда запрос «без
- * контекста» видит область.
+ * The query runs on a connection OUTSIDE a transaction: a scope context set there is
+ * a session SET or `ALTER ROLE/DATABASE … SET`, and then a query "without
+ * context" sees the scope.
  */
 export async function roleProblems(client: PoolClient, scope: ProjectScope): Promise<ScopeProblem[]> {
   const { rows } = await client.query<RoleFacts>(
@@ -56,7 +56,9 @@ export async function roleProblems(client: PoolClient, scope: ProjectScope): Pro
     ],
   );
   if (!rows.some((facts) => facts.current === true) || !rows.some((facts) => facts.session === true)) {
-    return [{ code: SCOPE_PROBLEM.undetermined, table: null, detail: 'роль сессии не найдена в pg_roles' }];
+    return [
+      { code: SCOPE_PROBLEM.undetermined, table: null, detail: 'the session role is not found in pg_roles' },
+    ];
   }
   const problems: ScopeProblem[] = [];
   const add = (code: ScopeProblem['code'], detail: string): void => {
@@ -65,66 +67,66 @@ export async function roleProblems(client: PoolClient, scope: ProjectScope): Pro
   for (const facts of rows) {
     const who =
       facts.current === true
-        ? `роль «${facts.role}»`
-        : `роль входа «${facts.role}» (session_user; SET ROLE NONE возвращает к ней)`;
+        ? `the role "${facts.role}"`
+        : `the login role "${facts.role}" (session_user; SET ROLE NONE returns to it)`;
     if (facts.superuser !== false) {
-      add(SCOPE_PROBLEM.superuser, `${who} — суперпользователь: RLS к ней не применяется`);
+      add(SCOPE_PROBLEM.superuser, `${who} is a superuser: RLS does not apply to it`);
     }
     if (facts.bypass !== false) {
-      add(SCOPE_PROBLEM.bypassRls, `${who} с BYPASSRLS`);
+      add(SCOPE_PROBLEM.bypassRls, `${who} with BYPASSRLS`);
     }
-    // Суперпользователю pg_has_role отвечает «да» на любую роль: членства — шум рядом с главной причиной.
+    // pg_has_role answers "yes" to any role for a superuser: memberships are noise next to the main reason.
     const memberships = facts.superuser === false;
     if (memberships && !Array.isArray(facts.escalations)) {
-      add(SCOPE_PROBLEM.undetermined, `${who}: членство в ролях не прочиталось`);
+      add(SCOPE_PROBLEM.undetermined, `${who}: role memberships were not read`);
     } else if (memberships && facts.escalations.length > 0) {
       add(
         SCOPE_PROBLEM.escalation,
-        `${who} входит в ${facts.escalations.join(', ')} (суперправа, BYPASSRLS, REPLICATION, CREATEROLE ниже Postgres 16 или доступ к файлам и программам сервера): изоляция снимается одной командой`,
+        `${who} is a member of ${facts.escalations.join(', ')} (superuser rights, BYPASSRLS, REPLICATION, CREATEROLE below Postgres 16 or access to server files and programs): isolation is removed with one command`,
       );
     }
     if (memberships && facts.createrole !== false) {
       add(
         SCOPE_PROBLEM.escalation,
-        `${who} с CREATEROLE на Postgres ниже 16: выдаёт себе членство в любой роли без суперправ (в том числе в роль сквозного доступа)`,
+        `${who} with CREATEROLE on Postgres below 16: grants itself membership in any role without superuser rights (including the cross-scope access role)`,
       );
     }
     if (memberships && facts.replication !== false) {
       add(
         SCOPE_PROBLEM.escalation,
-        `${who} с REPLICATION: слот логического декодирования отдаёт строки всех областей`,
+        `${who} with REPLICATION: a logical decoding slot hands out the rows of all scopes`,
       );
     }
     if (memberships && !Array.isArray(facts.file_functions)) {
-      add(SCOPE_PROBLEM.undetermined, `${who}: права на функции чтения файлов не прочитались`);
+      add(SCOPE_PROBLEM.undetermined, `${who}: the privileges on file reading functions were not read`);
     } else if (memberships && facts.file_functions.length > 0) {
       add(
         SCOPE_PROBLEM.escalation,
-        `${who} может исполнять ${facts.file_functions.join(', ')}: чтение файлов сервера (в том числе файлов таблиц) мимо RLS`,
+        `${who} can execute ${facts.file_functions.join(', ')}: reading server files (including table files) past RLS`,
       );
     }
     if (memberships && scope.maintenanceRole !== null && facts.role === scope.maintenanceRole) {
-      add(SCOPE_PROBLEM.maintenanceRole, `${who} — роль сквозного доступа`);
+      add(SCOPE_PROBLEM.maintenanceRole, `${who} is the cross-scope access role`);
     } else if (memberships && facts.maintenance === true) {
       add(
         SCOPE_PROBLEM.memberOfMaintenanceRole,
-        `${who} входит в роль сквозного доступа «${scope.maintenanceRole}»`,
+        `${who} is a member of the cross-scope access role "${scope.maintenanceRole}"`,
       );
     }
   }
   const context = rows[0]?.context ?? null;
   if (context !== null && context !== '') {
-    // Значение области в отказ не попадает: текст отказа уходит в логи.
+    // The scope value does not get into the refusal: the refusal text goes to logs.
     add(
       SCOPE_PROBLEM.contextOutsideTransaction,
-      `${scope.setting} задан вне транзакции (длина ${context.length}): запрос без контекста видел бы эту область`,
+      `${scope.setting} is set outside a transaction (length ${context.length}): a query without context would see this scope`,
     );
   }
   const reason = rows[0]?.reason ?? null;
   if (reason !== null && reason !== '') {
     add(
       SCOPE_PROBLEM.contextOutsideTransaction,
-      `${scope.reasonSetting} задан вне транзакции (сессионный SET, ALTER ROLE/DATABASE … SET; длина ${reason.length}): каждая работа withScope откажет ScopeConflictError, а триггер аудита читал бы причину без сквозного доступа`,
+      `${scope.reasonSetting} is set outside a transaction (a session SET, ALTER ROLE/DATABASE … SET; length ${reason.length}): every withScope work will refuse with ScopeConflictError, and an audit trigger would read the reason without cross-scope access`,
     );
   }
   return problems;

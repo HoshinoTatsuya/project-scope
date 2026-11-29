@@ -4,9 +4,9 @@ import { PROJECT } from './project.constant';
 import type { ScopeTestDatabase } from './scope-test-database.type';
 
 /**
- * Таблицы `items` и `notes` (uuid-область) — создаёт РОЛЬ ПРИЛОЖЕНИЯ, то есть
- * она их владелец; защита — `scopePolicySql`. Строки — суперпользователем (он
- * обходит RLS): по две строки области A, одна — B.
+ * The tables `items` and `notes` (a uuid scope) are created by the APPLICATION ROLE, that is
+ * it is their owner; the protection is `scopePolicySql`. The rows are inserted by the superuser (it
+ * bypasses RLS): two rows of scope A, one of B.
  */
 export const createScopeTables = async (
   database: ScopeTestDatabase,

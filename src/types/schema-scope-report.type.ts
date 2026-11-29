@@ -1,9 +1,9 @@
 export interface SchemaScopeReport {
   readonly violations: readonly string[];
-  /** Все таблицы drizzle, найденные в схеме, — выборка гейта. */
+  /** All drizzle tables found in the schema — the sample of the gate. */
   readonly tables: readonly string[];
-  /** Из них — с колонкой области. */
+  /** Of them, those with the scope column. */
   readonly scopedTables: readonly string[];
-  /** Записи `notScoped`, которые понадобились схеме. */
+  /** The `notScoped` entries that the schema needed. */
   readonly usedNotScoped: readonly string[];
 }

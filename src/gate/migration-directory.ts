@@ -4,15 +4,15 @@ import { join } from 'node:path';
 import type { MigrationDirectory } from '../types/migration-directory.type';
 
 /**
- * Файлы каталога миграций так, как их видит инструмент: `recursive` — всё
- * дерево (Flyway, drizzle-kit), иначе только верхний уровень (golang-migrate
- * и dbmate подкаталоги не читают — ответы самих инструментов в
- * `src/testing/layout-oracle`), а файлы подкаталогов — отдельно, чтобы
- * похожий на миграцию файл там был отказом, а не тихо пропущенным.
+ * The files of a migrations directory as the tool sees them: `recursive` is the whole
+ * tree (Flyway, drizzle-kit), otherwise only the top level (golang-migrate
+ * and dbmate do not read subdirectories — the answers of the tools themselves are in
+ * `src/testing/layout-oracle`), and the files of subdirectories separately, so that
+ * a migration-like file there is a refusal rather than silently skipped.
  *
- * Символическая ссылка на каталог — отказ: идёт ли по ней инструмент и нет ли
- * цикла, не определить (сырой ELOOP вместо ответа гейта). Ссылка на файл
- * читается как файл.
+ * A symbolic link to a directory is a refusal: whether the tool follows it and whether there is
+ * a cycle cannot be determined (a raw ELOOP instead of the gate's answer). A link to a file
+ * is read as a file.
  */
 export function migrationDirectory(dir: string, recursive: boolean): MigrationDirectory {
   const visible: string[] = [];
@@ -25,7 +25,7 @@ export function migrationDirectory(dir: string, recursive: boolean): MigrationDi
       if (statSync(path).isDirectory()) {
         if (link) {
           throw new Error(
-            `readMigrationFiles: ${relative} — символическая ссылка на каталог: обходит ли её инструмент и нет ли цикла, не определить`,
+            `readMigrationFiles: ${relative} — a symbolic link to a directory: whether the tool follows it and whether there is a cycle cannot be determined`,
           );
         }
         walk(path, `${relative}/`, depth + 1);

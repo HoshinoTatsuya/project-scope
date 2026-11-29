@@ -1,4 +1,4 @@
-/** Идентификатор в двойных кавычках (каждая часть `схема.имя` — отдельно). */
+/** An identifier in double quotes (each part of `schema.name` separately). */
 export function quoteIdentifier(name: string): string {
   return name
     .split('.')

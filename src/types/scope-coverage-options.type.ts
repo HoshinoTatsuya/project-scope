@@ -6,18 +6,18 @@ import type { SchemaScopeOptions } from './schema-scope-options.type';
 
 export interface ScopeCoverageOptions extends MigrationScopeOptions, SchemaScopeOptions {
   readonly scope: ProjectScope;
-  /** Экспорт модуля drizzle-схемы (`import * as schema`) или их массив. */
+  /** The export of a drizzle schema module (`import * as schema`) or an array of them. */
   readonly schema: unknown;
-  /** Каталог миграций (см. `migrationLayout`) или готовый список по порядку применения. */
+  /** The migrations directory (see `migrationLayout`) or a ready list in the order of application. */
   readonly migrations: string | readonly MigrationFile[];
   /**
-   * Раскладка каталога `migrations` (`MIGRATION_LAYOUT`). Не задана — drizzle,
-   * если есть `meta/_journal.json`, иначе отказ: порядок и состав миграций
-   * решает инструмент, а не сортировка имён.
+   * The layout of the `migrations` directory (`MIGRATION_LAYOUT`). Not set means drizzle
+   * if there is `meta/_journal.json`, otherwise a refusal: the order and the composition of migrations
+   * are decided by the tool, not by sorting names.
    */
   readonly migrationLayout?: MigrationLayout;
-  /** Нижняя граница выборки таблиц схемы (по умолчанию 1): «нарушений ноль» на пустой схеме ничего не значит. */
+  /** The lower bound of the schema table sample (1 by default): "zero violations" on an empty schema means nothing. */
   readonly minSchemaTables?: number;
-  /** Нижняя граница числа миграций (по умолчанию 1). */
+  /** The lower bound of the number of migrations (1 by default). */
   readonly minMigrations?: number;
 }

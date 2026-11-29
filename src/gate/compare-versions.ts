@@ -1,10 +1,10 @@
 import { versionKey } from './version-key';
 
 /**
- * Версии миграций по числам: `2` < `10`, `1.9` < `1.10`, `1_1` = `1.1`,
- * `1.0` = `1` (Flyway допускает и точку, и подчёркивание; нули в конце не
- * значат ничего). Равные числами — по тексту, чтобы порядок не зависел от
- * порядка чтения каталога (равные версии гейт отвергает раньше).
+ * Migration versions by numbers: `2` < `10`, `1.9` < `1.10`, `1_1` = `1.1`,
+ * `1.0` = `1` (Flyway allows both a dot and an underscore; trailing zeros
+ * mean nothing). Those equal as numbers are ordered by text, so that the order does not depend on the
+ * order of reading the directory (the gate rejects equal versions earlier).
  */
 export function compareVersions(left: string, right: string): number {
   const a = versionKey(left).split('.').map(BigInt);

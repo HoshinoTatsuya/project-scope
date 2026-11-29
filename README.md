@@ -3,7 +3,7 @@
 [![npm](https://img.shields.io/npm/v/@hoshinotatsuya/project-scope.svg)](https://www.npmjs.com/package/@hoshinotatsuya/project-scope)
 [![CI](https://github.com/HoshinoTatsuya/project-scope/actions/workflows/ci.yml/badge.svg)](https://github.com/HoshinoTatsuya/project-scope/actions/workflows/ci.yml)
 
-[Русская версия](README.ru.md) · [Changelog](CHANGELOG.md)
+[Russian version](README.ru.md) · [Changelog](CHANGELOG.md)
 
 Data isolation by scope — project, tenant, organization (the column and setting names are yours) — on
 PostgreSQL row-level security, as a **second line of defence** behind `WHERE project_id = …` in your code.

@@ -27,30 +27,30 @@ import { sqlObjectName } from './sql-object-name';
 import { viewIsInvoker } from './view-is-invoker';
 
 /**
- * Миграции по порядку применения, с состоянием каждой таблицы: есть ли колонка
- * области, включены ли RLS, FORCE и политика изоляции. Нарушения:
- * - миграция, в которой таблица ПОЛУЧИЛА колонку области (CREATE TABLE с ней,
- *   ADD COLUMN, RENAME COLUMN, секция или наследник таблицы области), не
- *   включает к своему концу все три — кроме таблиц `adoptedLater`;
- * - защита, бывшая полной, снята (DISABLE, NO FORCE, DROP POLICY без новой);
- * - политика области в миграции не та, что строит пакет (сравнивается текст
- *   целиком), или меняется ALTER POLICY;
- * - CREATE TABLE (и SELECT … INTO), колонки которого разбор не понял, — без
- *   записи `notScoped`;
- * - к концу истории: таблица списка не защищена, таблица с колонкой области вне
- *   списка; на таблице области осталась чужая разрешающая политика (или
- *   политика сквозного доступа не той формы); материализованное представление
- *   над данными области или представление без `security_invoker`; правило на
- *   данных области; внешний ключ на таблицу области без пары колонок области;
- *   лишние или необъяснённые допущения;
- * - сразу: GRANT роли сквозного доступа или встроенной роли доступа к файлам
- *   сервера, BYPASSRLS/SUPERUSER роли, SECURITY DEFINER над таблицами области,
- *   и то, что разбор заведомо читает не так, как сервер: элементы
- *   `CREATE SCHEMA`, ROLLBACK, смена `standard_conforming_strings`, UESCAPE.
+ * The migrations in the order of application, with the state of each table: whether it has the scope
+ * column, whether RLS, FORCE and the isolation policy are enabled. The violations:
+ * - a migration in which a table GOT the scope column (CREATE TABLE with it,
+ *   ADD COLUMN, RENAME COLUMN, a partition or a child of a scope table) does not
+ *   enable all three by its end — except the `adoptedLater` tables;
+ * - a protection that was complete is removed (DISABLE, NO FORCE, DROP POLICY without a new one);
+ * - the scope policy in a migration is not the one the package builds (the whole text
+ *   is compared), or it is changed by ALTER POLICY;
+ * - a CREATE TABLE (and SELECT … INTO) whose columns the parser did not understand — without
+ *   a `notScoped` entry;
+ * - by the end of the history: a listed table is not protected, a table with the scope column is outside
+ *   the list; a foreign permissive policy is left on a scope table (or the
+ *   cross-scope access policy is of the wrong form); a materialized view
+ *   over scope data or a view without `security_invoker`; a rule on
+ *   scope data; a foreign key to a scope table without a pair of scope columns;
+ *   extra or unexplained allowances;
+ * - right away: a GRANT of the cross-scope access role or of a built-in role of access to server
+ *   files, BYPASSRLS/SUPERUSER of a role, SECURITY DEFINER over scope tables,
+ *   and what the parser certainly reads differently from the server: the elements of
+ *   `CREATE SCHEMA`, ROLLBACK, a change of `standard_conforming_strings`, UESCAPE.
  *
- * Гейт читает ТЕКСТ — это рубеж против ошибок, а не против умысла: тела
- * `DO $$…$$` и динамический SQL не читаются. Состояние живой базы судит
- * `assertScopeReady` (проход по каталогу).
+ * The gate reads TEXT — it is a line of defence against mistakes, not against intent: the bodies of
+ * `DO $$…$$` and dynamic SQL are not read. The state of the live database is judged by
+ * `assertScopeReady` (a pass over the catalog).
  */
 export function migrationScopeViolations(
   scope: ProjectScope,
@@ -59,17 +59,17 @@ export function migrationScopeViolations(
 ): MigrationScopeReport {
   const violations: string[] = [];
   const states = new Map<string, ScopeTableState>();
-  // Секция → родитель: секции таблицы области защищаются, но в список области не вносятся.
+  // Partition → parent: partitions of a scope table are protected, but they are not added to the scope list.
   const parentOf = new Map<string, string>();
-  // Политики таблиц по миграциям: форма (null — не разобрана) и файл, где она стала такой.
+  // The policies of tables by migrations: the form (null — not parsed) and the file where it became so.
   const policies = new Map<string, Map<string, { form: PolicyForm | null; file: string }>>();
-  // Наследник → предки (INHERITS, ALTER TABLE … INHERIT) с файлом, где связь появилась.
+  // Child → ancestors (INHERITS, ALTER TABLE … INHERIT) with the file where the link appeared.
   const inheritsFrom = new Map<string, Map<string, string>>();
   const primaryKeys = new Map<string, readonly string[]>();
   const derived = new Map<string, { kind: 'view' | 'matview'; invoker: boolean; file: string }>();
   const rules = new Map<string, { table: string; name: string; file: string }>();
   const foreignKeys = new Map<string, ForeignKeyDeclaration & { file: string }>();
-  // Подпрограммы миграций: права владельца, касание области, читаемость тела.
+  // The routines of the migrations: owner rights, touching the scope, readability of the body.
   const routines = new Map<string, RoutineFacts>();
   const adoptedLater = options.adoptedLater ?? {};
   const notScoped = options.notScoped ?? {};
@@ -77,10 +77,10 @@ export function migrationScopeViolations(
   const usedNotScoped = new Set<string>();
   const predicate = policyTail(scopePredicateSql(scope));
   const maintenancePredicate = policyTail(maintenancePredicateSql(scope));
-  /** Политика изоляции ровно той формы, что строит пакет; иначе — что не так. */
+  /** An isolation policy of exactly the form the package builds; otherwise what is wrong. */
   const isolationProblems = (form: PolicyForm | null): string[] =>
     form === null
-      ? ['текст политики не разобран']
+      ? ['the policy text is not parsed']
       : [
           ...(form.permissive ? [] : ['RESTRICTIVE']),
           ...(form.command === 'all' ? [] : [`FOR ${form.command.toUpperCase()}`]),
@@ -89,7 +89,7 @@ export function migrationScopeViolations(
             : [`TO ${form.roles.join(', ')}`]),
           ...(form.using === predicate && form.check === predicate
             ? []
-            : ['выражение не то, что строит пакет (USING и WITH CHECK)']),
+            : ['the expression is not the one the package builds (USING and WITH CHECK)']),
         ];
   const maintenanceOk = (form: PolicyForm | null): boolean =>
     form !== null &&
@@ -122,14 +122,14 @@ export function migrationScopeViolations(
     return created;
   };
   const isScoped = (table: string): boolean => states.get(table)?.scoped ?? scope.tables.includes(table);
-  /** Текст ссылается на таблицу области или на представление над её данными. */
+  /** The text references a scope table or a view over its data. */
   const refersToScope = (sql: string): boolean =>
     (sql.match(anyName) ?? []).map(sqlObjectName).some((name) => isScoped(name) || derived.has(name));
   const keyOf = (table: string, name: string): string => `${table}\u0000${name}`;
   /**
-   * Переименование или перенос схемы: всё, что гейт знает об отношении, идёт за
-   * ним — и как ключ (состояние, политики, родитель секции, представление), и
-   * как значение (родитель у секций и наследников, цель внешних ключей).
+   * A rename or a schema move: everything the gate knows about the relation follows
+   * it — both as a key (the state, the policies, the parent of a partition, a view) and
+   * as a value (the parent of partitions and children, the target of foreign keys).
    */
   const renameRelation = (from: string, to: string): void => {
     const state = states.get(from);
@@ -179,7 +179,7 @@ export function migrationScopeViolations(
       }
     }
   };
-  /** Удаление отношения; секции секционированной таблицы сервер удаляет вместе с ней. */
+  /** Dropping a relation; the server drops the partitions of a partitioned table together with it. */
   const dropRelation = (table: string, depth = 0): void => {
     for (const [partition, parent] of [...parentOf]) {
       if (parent === table && depth < 32) {
@@ -223,7 +223,7 @@ export function migrationScopeViolations(
         becameScoped.add(table);
       }
     };
-    /** Новая таблица, чьи колонки разбор не понял: в списке — защищать; notScoped — допущение; иначе нарушение. */
+    /** A new table whose columns the parser did not understand: in the list — protect it; notScoped — an allowance; otherwise a violation. */
     const unparsedTable = (table: string, form: string, forms: string): boolean => {
       if (scope.tables.includes(table)) {
         return true;
@@ -233,8 +233,8 @@ export function migrationScopeViolations(
         return false;
       }
       violations.push(
-        `${file.name}: ${form} ${table} не разобран (${forms}) — есть ли колонка ${scope.column}, не определить; ` +
-          'внесите таблицу в список области или в notScoped с причиной',
+        `${file.name}: ${form} ${table} is not parsed (${forms}) — whether it has the column ${scope.column} cannot be determined; ` +
+          'add the table to the scope list or to notScoped with a reason',
       );
       return false;
     };
@@ -243,17 +243,17 @@ export function migrationScopeViolations(
       statements = splitSqlStatements(file.sql);
     } catch (error) {
       violations.push(
-        `${file.name}: SQL не разобран (${error instanceof Error ? error.message : String(error)})`,
+        `${file.name}: SQL not parsed (${error instanceof Error ? error.message : String(error)})`,
       );
       continue;
     }
     if (statements.some(({ text }) => MIGRATION_STATEMENT.conformingStrings.test(text))) {
       violations.push(
-        `${file.name}: standard_conforming_strings в миграции — от него зависит, где кончается строка, и разбор гейта читал бы не то, что исполнит сервер`,
+        `${file.name}: standard_conforming_strings in a migration — where a string ends depends on it, and the gate parser would read something other than what the server executes`,
       );
     }
     for (const statement of statements) {
-      // EXPLAIN ANALYZE исполняет оператор — судится он; EXPLAIN без ANALYZE не исполняет ничего.
+      // EXPLAIN ANALYZE executes the statement — it is judged; EXPLAIN without ANALYZE executes nothing.
       const executed = explainedStatement(statement);
       if (executed === null) {
         continue;
@@ -266,33 +266,35 @@ export function migrationScopeViolations(
         (configuredPath !== null && searchPathMovesNames(configuredPath[1]?.replaceAll("''", "'")))
       ) {
         violations.push(
-          `${file.name}: search_path без public первым — имена без схемы сервер разрешает не в public, а гейт читает их как public; пишите схему явно`,
+          `${file.name}: search_path without public first — the server resolves names without a schema not in public, while the gate reads them as public; write the schema explicitly`,
         );
       }
       if (MIGRATION_STATEMENT.unicodeEscapeClause.test(masked)) {
-        violations.push(`${file.name}: UESCAPE — юникодные имена со своим escape-символом гейт не разбирает`);
+        violations.push(
+          `${file.name}: UESCAPE — the gate does not parse Unicode names with their own escape character`,
+        );
         continue;
       }
       if (MIGRATION_STATEMENT.createSchemaElements.test(masked)) {
         violations.push(
-          `${file.name}: CREATE SCHEMA с элементами (CREATE TABLE … внутри) гейт не разбирает — разнесите на отдельные операторы`,
+          `${file.name}: CREATE SCHEMA with elements (CREATE TABLE … inside) is not parsed by the gate — split it into separate statements`,
         );
         continue;
       }
       if (MIGRATION_STATEMENT.rollback.test(masked)) {
         violations.push(
-          `${file.name}: ${masked.split(' ')[0]?.toUpperCase()} в миграции — гейт не моделирует откат, и защита, снятая или включённая в откатываемой части, читалась бы неверно`,
+          `${file.name}: ${masked.split(' ')[0]?.toUpperCase()} in a migration — the gate does not model a rollback, and a protection removed or enabled in the rolled back part would be read wrongly`,
         );
         continue;
       }
       const create = MIGRATION_STATEMENT.createTable.exec(masked);
       if (create !== null) {
         if (create[1] !== undefined) {
-          continue; // временная таблица живёт до конца сессии мигратора
+          continue; // a temporary table lives until the end of the migrator session
         }
         const table = sqlObjectName(create[3] ?? '');
         if (create[2] !== undefined && states.has(table)) {
-          continue; // IF NOT EXISTS существующей — сервер ничего не делает
+          continue; // IF NOT EXISTS of an existing one — the server does nothing
         }
         const rest = (create[4] ?? '').trim();
         dropRelation(table);
@@ -349,7 +351,7 @@ export function migrationScopeViolations(
           const table = sqlObjectName(selectInto[2] ?? '');
           dropRelation(table);
           states.set(table, fresh(false));
-          if (unparsedTable(table, 'SELECT … INTO', 'новая таблица из запроса')) {
+          if (unparsedTable(table, 'SELECT … INTO', 'a new table from a query')) {
             markScoped(table);
           }
         }
@@ -434,7 +436,7 @@ export function migrationScopeViolations(
               markScoped(partition);
             }
           } else if (detached !== null) {
-            // Секция с колонкой области стала самостоятельной: в список или в notScoped.
+            // A partition with the scope column became standalone: to the list or to notScoped.
             parentOf.delete(sqlObjectName(detached[1] ?? ''));
           }
         }
@@ -448,7 +450,7 @@ export function migrationScopeViolations(
         const table = sqlObjectName(changed[2] ?? '');
         const onTable = policies.get(table) ?? new Map<string, { form: PolicyForm | null; file: string }>();
         policies.set(table, onTable);
-        // Префикс `… POLICY имя ON таблица` в тексте и маске одинаков: литералов в нём нет.
+        // The prefix `… POLICY name ON table` is the same in the text and in the mask: it has no literals.
         const tail = text.slice(changed[0].length).trim();
         const renamed = alterPolicy === null ? null : MIGRATION_STATEMENT.renameTable.exec(tail);
         let form: PolicyForm | null;
@@ -471,7 +473,7 @@ export function migrationScopeViolations(
           stateOf(table).policy = problems.length === 0;
           if (problems.length > 0) {
             violations.push(
-              `${file.name}: политика ${scope.policyName} на ${table}${alterPolicy === null ? '' : ' после ALTER POLICY'} не та: ${problems.join('; ')}`,
+              `${file.name}: the policy ${scope.policyName} on ${table}${alterPolicy === null ? '' : ' after ALTER POLICY'} is not the right one: ${problems.join('; ')}`,
             );
           }
         }
@@ -573,7 +575,7 @@ export function migrationScopeViolations(
                 .map((name) => name.replace(/^pg_catalog\./, ''));
         for (const name of granted) {
           violations.push(
-            `${file.name}: GRANT EXECUTE ON ${name} — функция чтения файлов сервера читает файлы таблиц мимо RLS`,
+            `${file.name}: GRANT EXECUTE ON ${name} — a server file reading function reads table files past RLS`,
           );
         }
         continue;
@@ -583,7 +585,7 @@ export function migrationScopeViolations(
         const granted = (grant[1] ?? '').split(',').map((role) => sqlObjectName(role.trim()));
         for (const role of granted.filter((candidate) => forbiddenRoles.has(candidate))) {
           violations.push(
-            `${file.name}: GRANT ${role} — членство в роли сквозного доступа или доступа к файлам сервера снимает изоляцию одной командой`,
+            `${file.name}: GRANT ${role} — membership in the cross-scope access role or in a server file access role removes isolation with one command`,
           );
         }
         continue;
@@ -603,7 +605,7 @@ export function migrationScopeViolations(
             MIGRATION_STATEMENT.roleMembers.test(rest.replace(MIGRATION_STATEMENT.roleInRole, '')));
         for (const role of [...joins, ...(membersOfForbidden ? [created] : [])]) {
           violations.push(
-            `${file.name}: членство в ${role} (CREATE ROLE … IN ROLE / ROLE, ALTER GROUP … ADD USER) — роль сквозного доступа или доступа к файлам сервера снимает изоляцию одной командой`,
+            `${file.name}: membership in ${role} (CREATE ROLE … IN ROLE / ROLE, ALTER GROUP … ADD USER) — the cross-scope access role or a server file access role removes isolation with one command`,
           );
         }
       }
@@ -611,12 +613,12 @@ export function migrationScopeViolations(
       if (attributes !== null) {
         const attribute = attributes[1]?.toUpperCase();
         violations.push(
-          `${file.name}: роль с ${attribute} — ${
+          `${file.name}: a role with ${attribute} — ${
             attribute === 'REPLICATION'
-              ? 'слот логического декодирования читает строки всех областей'
+              ? 'a logical decoding slot reads the rows of all scopes'
               : attribute === 'CREATEROLE'
-                ? 'ниже Postgres 16 выдаёт себе членство в любой роли без суперправ (в том числе в роль сквозного доступа)'
-                : 'RLS к ней не применяется'
+                ? 'below Postgres 16 it grants itself membership in any role without superuser rights (including the cross-scope access role)'
+                : 'RLS does not apply to it'
           }`,
         );
         continue;
@@ -645,7 +647,7 @@ export function migrationScopeViolations(
         });
         if (definer && touchesScope) {
           violations.push(
-            `${file.name}: функция SECURITY DEFINER над таблицей области — исполняется правами владельца, который политик не проходит`,
+            `${file.name}: a SECURITY DEFINER function over a scope table — it runs with the rights of the owner, who does not pass the policies`,
           );
         }
         continue;
@@ -673,18 +675,18 @@ export function migrationScopeViolations(
         const routine = routines.get(name);
         if (routine === undefined) {
           violations.push(
-            `${file.name}: ALTER FUNCTION ${name} OWNER TO — функция создана не в этих миграциях: исполняется ли она правами владельца над данными области, не определить`,
+            `${file.name}: ALTER FUNCTION ${name} OWNER TO — the function was not created in these migrations: whether it runs with owner rights over scope data cannot be determined`,
           );
         } else if (routine.definer && routineReach(routines, name) !== null) {
           violations.push(
-            `${file.name}: ALTER FUNCTION ${name} OWNER TO — функция SECURITY DEFINER касается таблицы области: новый владелец решает, проходит ли она политики`,
+            `${file.name}: ALTER FUNCTION ${name} OWNER TO — a SECURITY DEFINER function touches a scope table: the new owner decides whether it passes the policies`,
           );
         }
         continue;
       }
       if (MIGRATION_STATEMENT.alterRoutine.test(masked) && MIGRATION_STATEMENT.securityDefiner.test(masked)) {
         violations.push(
-          `${file.name}: ALTER … SECURITY DEFINER — тело функции здесь не видно; функция с правами владельца обходит RLS области`,
+          `${file.name}: ALTER … SECURITY DEFINER — the function body is not visible here; a function with owner rights bypasses the scope RLS`,
         );
       }
     }
@@ -695,19 +697,19 @@ export function migrationScopeViolations(
       const missing = [
         state.rls ? null : 'ENABLE ROW LEVEL SECURITY',
         state.force ? null : 'FORCE ROW LEVEL SECURITY',
-        state.policy ? null : `политика ${scope.policyName}`,
+        state.policy ? null : `policy ${scope.policyName}`,
       ].filter((item): item is string => item !== null);
       if (missing.length === 0) {
         state.protectedOnce = true;
       } else if (state.protectedOnce) {
-        violations.push(`${file.name}: ${table} — защита области снята: нет ${missing.join(', ')}`);
+        violations.push(`${file.name}: ${table} — the scope protection is removed: no ${missing.join(', ')}`);
         state.protectedOnce = false;
       } else if (becameScoped.has(table)) {
         if (Object.hasOwn(adoptedLater, table)) {
           usedAdopted.add(table);
         } else {
           violations.push(
-            `${file.name}: ${table} получает колонку ${scope.column}, а миграция не включает ${missing.join(', ')}`,
+            `${file.name}: ${table} gets the column ${scope.column}, but the migration does not enable ${missing.join(', ')}`,
           );
         }
       }
@@ -719,10 +721,12 @@ export function migrationScopeViolations(
     const state = states.get(table);
     if (state === undefined || !state.scoped) {
       violations.push(
-        `${table} в списке области, а ${state === undefined ? 'миграции её не создают' : `колонки ${scope.column} в ней нет`}`,
+        `${table} is in the scope list, but ${state === undefined ? 'the migrations do not create it' : `it has no column ${scope.column}`}`,
       );
     } else if (!(state.rls && state.force && state.policy)) {
-      violations.push(`${table} в списке области, а к концу миграций защита не полная`);
+      violations.push(
+        `${table} is in the scope list, but by the end of the migrations the protection is not complete`,
+      );
     }
   }
   const rootOf = (table: string, depth = 0): string => {
@@ -731,7 +735,7 @@ export function migrationScopeViolations(
   };
   for (const table of scopedTables) {
     if (!scope.tables.includes(rootOf(table))) {
-      violations.push(`${table}: колонка ${scope.column} есть, а в списке области таблицы нет`);
+      violations.push(`${table}: the column ${scope.column} exists, but the table is not in the scope list`);
     }
   }
   for (const [table, onTable] of policies) {
@@ -745,12 +749,12 @@ export function migrationScopeViolations(
       if (name === scope.maintenancePolicyName && scope.maintenanceRole !== null) {
         if (!maintenanceOk(form)) {
           violations.push(
-            `${file}: политика ${name} на ${table} не та, что строит пакет — роль сквозного доступа видит все строки только без контекста области`,
+            `${file}: the policy ${name} on ${table} is not the one the package builds — the cross-scope access role sees all rows only without a scope context`,
           );
         }
       } else {
         violations.push(
-          `${file}: разрешающая политика ${name} на ${table} — складывается с политикой области через OR и расширяет доступ`,
+          `${file}: the permissive policy ${name} on ${table} — it is combined with the scope policy through OR and widens access`,
         );
       }
     }
@@ -762,7 +766,7 @@ export function migrationScopeViolations(
     for (const [parent, file] of parents) {
       if (!isScoped(parent)) {
         violations.push(
-          `${file}: ${child} наследует ${parent} без колонки ${scope.column} — запрос к ${parent} читает и меняет строки ${child} всех областей, TRUNCATE стирает их`,
+          `${file}: ${child} inherits ${parent} without the column ${scope.column} — a query to ${parent} reads and changes the rows of ${child} of all scopes, TRUNCATE erases them`,
         );
       }
     }
@@ -773,19 +777,19 @@ export function migrationScopeViolations(
         usedNotScoped.add(name);
       } else {
         violations.push(
-          `${relation.file}: материализованное представление ${name} над данными области — у него нет RLS, REFRESH сохраняет строки, видимые обновившему, для всех`,
+          `${relation.file}: the materialized view ${name} over scope data — it has no RLS, REFRESH stores the rows visible to whoever refreshed it, for everyone`,
         );
       }
     } else if (!relation.invoker) {
       violations.push(
-        `${relation.file}: представление ${name} над данными области без security_invoker = true — политики применяются к его владельцу`,
+        `${relation.file}: the view ${name} over scope data without security_invoker = true — the policies are applied to its owner`,
       );
     }
   }
   violations.push(...definerViolations(routines));
   for (const rule of rules.values()) {
     violations.push(
-      `${rule.file}: правило ${rule.name} на ${rule.table} касается данных области — исполняется правами владельца таблицы; замените триггером`,
+      `${rule.file}: the rule ${rule.name} on ${rule.table} concerns scope data — it runs with the rights of the table owner; replace it with a trigger`,
     );
   }
   for (const key of foreignKeys.values()) {
@@ -796,9 +800,9 @@ export function migrationScopeViolations(
     const referenced = key.referencedColumns ?? primaryKeys.get(key.references) ?? null;
     if (referenced === null || position === -1 || referenced[position] !== scope.column) {
       violations.push(
-        `${key.file}: внешний ключ ${key.name} ${key.table} → ${key.references} без пары колонок ${scope.column}` +
-          `${referenced === null ? ' (колонки родителя не указаны, первичный ключ родителя неизвестен)' : ''} — проверка ключа и каскады идут мимо RLS; ` +
-          `ключ (${scope.column}, …) REFERENCES ${key.references} (${scope.column}, …)`,
+        `${key.file}: the foreign key ${key.name} ${key.table} → ${key.references} without a pair of ${scope.column} columns` +
+          `${referenced === null ? ' (the parent columns are not given, the parent primary key is unknown)' : ''} — the key check and cascades go past RLS; ` +
+          `key (${scope.column}, …) REFERENCES ${key.references} (${scope.column}, …)`,
       );
     }
   }

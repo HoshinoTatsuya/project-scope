@@ -3,11 +3,11 @@ import type { PoolClient } from 'pg';
 import type { ForeignKeyFacts } from '../types/foreign-key-facts.type';
 
 /**
- * Внешние ключи, ссылающиеся на отношения `oids`. Ключи-копии на секциях
- * (`conparentid <> 0`) — не отдельные: судится ключ, который объявлен.
- * «В паре» — колонка области ссылающейся таблицы стоит в ключе на той же
- * позиции, что колонка области родителя: тогда строка может сослаться только
- * на строку своей области, и каскад меняет только строки той же области.
+ * Foreign keys that reference the relations `oids`. Copies of keys on partitions
+ * (`conparentid <> 0`) are not separate: the key that is declared is judged.
+ * "Paired" means the scope column of the referencing table stands in the key at the same
+ * position as the scope column of the parent: then a row can reference only
+ * a row of its own scope, and a cascade changes only the rows of the same scope.
  */
 export async function foreignKeyFacts(
   client: PoolClient,

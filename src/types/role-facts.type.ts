@@ -1,20 +1,20 @@
-/** Роль сессии и её членства — для проверки на старте. */
+/** The session role and its memberships — for the startup check. */
 export interface RoleFacts {
   role: string;
-  /** Это `current_user` (роль, под которой идут запросы). */
+  /** This is `current_user` (the role under which the queries go). */
   current: boolean;
-  /** Это `session_user` (роль входа: `SET ROLE NONE` возвращает к ней). */
+  /** This is `session_user` (the login role: `SET ROLE NONE` returns to it). */
   session: boolean;
   superuser: boolean;
   bypass: boolean;
   replication: boolean;
-  /** CREATEROLE на сервере ниже 16 — выдача себе членства в любой роли без суперправ. */
+  /** CREATEROLE on a server below 16 — granting oneself membership in any role without superuser rights. */
   createrole: boolean;
   escalations: string[];
-  /** Функции чтения файлов сервера, которые роль (через любую доступную ей роль) может исполнять. */
+  /** Functions that read server files which the role (through any role available to it) can execute. */
   file_functions: string[];
   maintenance: boolean | null;
   context: string | null;
-  /** Причина сквозного доступа вне транзакции (сессионный SET, ALTER ROLE/DATABASE … SET). */
+  /** The cross-scope access reason outside a transaction (a session SET, ALTER ROLE/DATABASE … SET). */
   reason: string | null;
 }

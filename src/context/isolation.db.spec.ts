@@ -34,14 +34,14 @@ const pidOf = async (queryable: Pool | PoolClient): Promise<number> => {
   return rows[0]?.pid ?? -1;
 };
 
-/** Отказ — ошибка Postgres с этим SQLSTATE (42501 — нарушение политики RLS). */
+/** A refusal is a Postgres error with this SQLSTATE (42501 — an RLS policy violation). */
 const sqlStateOf = (error: unknown): string | undefined => (error as { code?: string }).code;
 
 /**
- * Всё — под РОЛЬЮ ПРИЛОЖЕНИЯ, которая ещё и ВЛАДЕЛЕЦ таблиц: без FORCE она
- * политик не проходила бы, и снятие FORCE обязано краснеть здесь.
+ * Everything runs under the APPLICATION ROLE, which is also the OWNER of the tables: without FORCE it
+ * would not pass the policies, and removing FORCE must go red here.
  */
-describeDb('изоляция области под ролью приложения [нужен PG_TEST_URL]', () => {
+describeDb('scope isolation under the application role [PG_TEST_URL required]', () => {
   let database: ScopeTestDatabase;
   let scope: ProjectScope;
 
@@ -63,7 +63,7 @@ describeDb('изоляция области под ролью приложени
   const visible = (scopeId: string, table = 'items', db = database.appDb) =>
     withScope(db, scope, scopeId, async (_tx, client) => bodies(client, table));
 
-  it('фикстура: роль приложения владеет таблицами, а суперпользователь видит все строки', async () => {
+  it('fixture: the application role owns the tables, and the superuser sees all rows', async () => {
     const { rows } = await database.admin.query<{ owner: string }>(
       "SELECT tableowner AS owner FROM pg_tables WHERE tablename IN ('items', 'notes') ORDER BY tablename",
     );
@@ -71,13 +71,13 @@ describeDb('изоляция области под ролью приложени
     expect(await bodiesOf(database.admin, 'items')).toEqual(['a.1', 'a.2', 'b.1']);
   });
 
-  it('забытый WHERE: каждая область видит ровно свои строки в каждой таблице', async () => {
+  it('a forgotten WHERE: each scope sees exactly its own rows in each table', async () => {
     expect(await visible(PROJECT.a)).toEqual(['a.1', 'a.2']);
     expect(await visible(PROJECT.b)).toEqual(['b.1']);
     expect(await visible(PROJECT.empty)).toEqual([]);
     expect(await visible(PROJECT.a, 'notes')).toEqual(['a.note']);
     expect(await visible(PROJECT.b, 'notes')).toEqual(['b.note']);
-    // Явный фильтр на чужую область внутри своей — тоже ничего.
+    // An explicit filter on another scope inside one's own — nothing either.
     const foreign = await withScope(database.appDb, scope, PROJECT.a, async (_tx, client) => {
       const { rows } = await client.query('SELECT body FROM items WHERE project_id = $1', [PROJECT.b]);
       return rows;
@@ -85,7 +85,7 @@ describeDb('изоляция области под ролью приложени
     expect(foreign).toEqual([]);
   });
 
-  it('запрос drizzle в транзакции области — тот же отбор', async () => {
+  it('a drizzle query in a scope transaction — the same selection', async () => {
     const rows = await withScope(database.appDb, scope, PROJECT.b, async (tx) => {
       const result = await tx.execute<{ body: string }>(sql`SELECT body FROM items ORDER BY body`);
       return result.rows.map((row) => row.body);
@@ -93,7 +93,7 @@ describeDb('изоляция области под ролью приложени
     expect(rows).toEqual(['b.1']);
   });
 
-  it('INSERT строки чужой области — отказ политики (42501), строка не появилась', async () => {
+  it('an INSERT of a row of another scope — a policy refusal (42501), the row did not appear', async () => {
     const error = await rejectionOf(
       withScope(database.appDb, scope, PROJECT.a, (_tx, client) =>
         client.query("INSERT INTO items (project_id, body) VALUES ($1, 'stolen')", [PROJECT.b]),
@@ -103,7 +103,7 @@ describeDb('изоляция области под ролью приложени
     expect(await bodiesOf(database.admin, 'items')).toEqual(['a.1', 'a.2', 'b.1']);
   });
 
-  it('UPDATE: чужие строки не задеты, перенос своей строки в чужую область — отказ WITH CHECK', async () => {
+  it('UPDATE: other scopes rows are untouched, moving one own row into another scope — a WITH CHECK refusal', async () => {
     const touched = await withScope(database.appDb, scope, PROJECT.a, async (_tx, client) => {
       const result = await client.query("UPDATE items SET body = body || '!' WHERE project_id = $1", [
         PROJECT.b,
@@ -120,8 +120,8 @@ describeDb('изоляция области под ролью приложени
     expect(await bodiesOf(database.admin, 'items')).toEqual(['a.1', 'a.2', 'b.1']);
   });
 
-  it('DELETE без WHERE удаляет только строки своей области', async () => {
-    const rollback = new Error('откат проверки');
+  it('DELETE without WHERE deletes only the rows of its own scope', async () => {
+    const rollback = new Error('rollback of the check');
     let deleted: number | null = -1;
     const outcome = await rejectionOf(
       withScope(database.appDb, scope, PROJECT.a, async (_tx, client) => {
@@ -134,7 +134,7 @@ describeDb('изоляция области под ролью приложени
     expect(await bodiesOf(database.admin, 'items')).toEqual(['a.1', 'a.2', 'b.1']);
   });
 
-  it('без контекста — ноль строк и отказ записи, в транзакции и вне её', async () => {
+  it('without context — zero rows and a write refusal, in a transaction and outside of it', async () => {
     expect(await bodiesOf(database.app, 'items')).toEqual([]);
     expect(await bodiesOf(database.app, 'notes')).toEqual([]);
     const inTransaction = await transactionKeepingFailure(database.appDb, async (_tx, client) =>
@@ -148,7 +148,7 @@ describeDb('изоляция области под ролью приложени
     expect(await bodiesOf(database.admin, 'items')).toEqual(['a.1', 'a.2', 'b.1']);
   });
 
-  it('контекст не достаётся следующему владельцу соединения пула (SET LOCAL)', async () => {
+  it('the context does not go to the next owner of a pool connection (SET LOCAL)', async () => {
     const single = database.pool('app', 1);
     const db = drizzle(single);
     const inside = await withScope(db, scope, PROJECT.a, async (_tx, client) => ({
@@ -158,14 +158,14 @@ describeDb('изоляция области под ролью приложени
     const { rows } = await single.query<{ context: string | null }>(
       "SELECT current_setting('app.project_id', true) AS context",
     );
-    // То же соединение: иначе проверка не о соседе по соединению.
+    // The same connection: otherwise the check is not about the connection neighbour.
     expect(await pidOf(single)).toBe(inside.pid);
     expect(inside.rows).toEqual(['a.1', 'a.2']);
     expect(rows[0]?.context ?? '').toBe('');
     expect(await bodiesOf(single, 'items')).toEqual([]);
   });
 
-  it('пулер-сценарий: одно соединение по очереди разным областям — каждая видит только своё', async () => {
+  it('the pooler scenario: one connection in turn for different scopes — each one sees only its own', async () => {
     const single = database.pool('app', 1);
     const db = drizzle(single);
     const order = [PROJECT.a, PROJECT.b, PROJECT.a, PROJECT.empty, PROJECT.b];
@@ -177,7 +177,7 @@ describeDb('изоляция области под ролью приложени
           rows: await bodies(client),
         })),
       );
-      // Между транзакциями — запрос без контекста на том же соединении.
+      // Between the transactions — a query without context on the same connection.
       seen.push({ pid: await pidOf(single), rows: await bodiesOf(single, 'items') });
     }
     expect(new Set(seen.map((entry) => entry.pid)).size).toBe(1);
@@ -195,7 +195,7 @@ describeDb('изоляция области под ролью приложени
     ]);
   });
 
-  it('параллельные транзакции разных областей одновременно: каждая видит только своё (множествами)', async () => {
+  it('parallel transactions of different scopes at the same time: each one sees only its own (by sets)', async () => {
     const parallel = database.pool('app', 10);
     const db = drizzle(parallel);
     try {
@@ -210,7 +210,7 @@ describeDb('изоляция области под ролью приложени
           );
         }),
       );
-      // Барьер: все десять транзакций открыты одновременно, прежде чем читать.
+      // A barrier: all ten transactions are open at the same time before reading.
       let arrived = 0;
       let release: () => void = () => undefined;
       const barrier = new Promise<void>((resolve) => {
@@ -242,7 +242,7 @@ describeDb('изоляция области под ролью приложени
     }
   });
 
-  it('вложенный withScope: та же область — точка сохранения, другая — ScopeConflictError', async () => {
+  it('a nested withScope: the same scope is a savepoint, another one is a ScopeConflictError', async () => {
     const same = await withScope(database.appDb, scope, PROJECT.a, () =>
       withScope(database.appDb, scope, PROJECT.a, async (_tx, client) => bodies(client)),
     );
@@ -253,10 +253,10 @@ describeDb('изоляция области под ролью приложени
       ),
     );
     expect(conflict).toBeInstanceOf(ScopeConflictError);
-    // Значения областей в текст отказа не попадают: он уходит в логи.
+    // Scope values do not get into the refusal text: it goes to logs.
     expect(String(conflict)).not.toContain(PROJECT.b);
     expect(String(conflict)).not.toContain(PROJECT.a);
-    // Другая область на другом пуле — тоже отказ: одна цепочка вызовов — одна область.
+    // Another scope on another pool is a refusal too: one call chain — one scope.
     const otherPool = drizzle(database.pool('app', 1));
     const crossPool = await rejectionOf(
       withScope(database.appDb, scope, PROJECT.a, () => visible(PROJECT.b, 'items', otherPool)),
@@ -264,7 +264,7 @@ describeDb('изоляция области под ролью приложени
     expect(crossPool).toBeInstanceOf(ScopeConflictError);
   });
 
-  it('другая область на ТОМ ЖЕ пуле внутри работы области — ScopeConflictError: две области в одной транзакции', async () => {
+  it('another scope on THE SAME pool inside a scope work — ScopeConflictError: two scopes in one transaction', async () => {
     const tenant = defineProjectScope({
       setting: 'app.tenant_id',
       column: 'project_id',
@@ -277,11 +277,11 @@ describeDb('изоляция области под ролью приложени
       ),
     );
     expect(error).toBeInstanceOf(ScopeConflictError);
-    // Отказ ДО точки сохранения, а не позже — сверкой контекста чужого параметра.
-    expect(String(error)).toContain('на том же пуле: две области в одной транзакции');
+    // A refusal BEFORE the savepoint, not later through the context check of another parameter.
+    expect(String(error)).toContain('on the same pool: two scopes in one transaction');
   });
 
-  it('продолжение, запланированное из работы, после её конца областью не связано', async () => {
+  it('a continuation scheduled from the work is not bound to the scope after its end', async () => {
     let release: () => void = () => undefined;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -294,7 +294,7 @@ describeDb('изоляция области под ролью приложени
     expect(await later).toEqual(['b.1']);
   });
 
-  it('вложенный withScope той же области на ДРУГОМ пуле — своя транзакция на своём соединении, с контекстом', async () => {
+  it('a nested withScope of the same scope on ANOTHER pool — its own transaction on its own connection, with the context', async () => {
     const otherPool = drizzle(database.pool('app', 1));
     const seen = await withScope(database.appDb, scope, PROJECT.a, async (_tx, client) => {
       const outerPid = await pidOf(client);
@@ -308,7 +308,7 @@ describeDb('изоляция области под ролью приложени
     expect(seen.inner.rows).toEqual(['a.1', 'a.2']);
   });
 
-  it('роль сквозного доступа в withScope видит и пишет только свою область', async () => {
+  it('the cross-scope access role in withScope sees and writes only its own scope', async () => {
     const seen = await withScope(database.maintenanceDb, scope, PROJECT.a, async (_tx, client) => ({
       rows: await bodies(client),
       touched: (await client.query("UPDATE items SET body = body || '!' WHERE project_id = $1", [PROJECT.b]))
@@ -318,7 +318,7 @@ describeDb('изоляция области под ролью приложени
     expect(await bodiesOf(database.admin, 'items')).toEqual(['a.1', 'a.2', 'b.1']);
   });
 
-  it('сессионный set_config и SET в работе не достаются следующему владельцу соединения', async () => {
+  it('a session set_config and SET in the work do not go to the next owner of the connection', async () => {
     const single = database.pool('app', 1);
     const db = drizzle(single);
     await withScope(db, scope, PROJECT.a, (_tx, client) =>
@@ -331,7 +331,7 @@ describeDb('изоляция области под ролью приложени
     expect(await bodiesOf(single, 'items')).toEqual([]);
   });
 
-  it('работа, сменившая контекст, — ScopeConflictError: вложенная откатывается, внешняя остаётся в своей области', async () => {
+  it('a work that changed the context — ScopeConflictError: the nested one is rolled back, the outer stays in its scope', async () => {
     const outcome = await withScope(database.appDb, scope, PROJECT.a, async (_tx, client) => {
       const nested = await rejectionOf(
         withScope(database.appDb, scope, PROJECT.a, (_inner, innerClient) =>
@@ -352,41 +352,41 @@ describeDb('изоляция области под ролью приложени
     expect(await bodiesOf(database.admin, 'items')).toEqual(['a.1', 'a.2', 'b.1']);
   });
 
-  it('причина сквозного доступа, заданная в работе области, — ScopeConflictError, запись работы откатывается', async () => {
+  it('a cross-scope access reason set in a scope work — ScopeConflictError, the write of the work is rolled back', async () => {
     const forged = await rejectionOf(
       withScope(database.appDb, scope, PROJECT.a, async (_tx, client) => {
         await client.query("INSERT INTO items (project_id, body) VALUES ($1, 'forged')", [PROJECT.a]);
-        await client.query("SELECT set_config($1, 'ночная очистка (подделка)', true)", [scope.reasonSetting]);
+        await client.query("SELECT set_config($1, 'nightly cleanup (forged)', true)", [scope.reasonSetting]);
       }),
     );
     expect(forged).toBeInstanceOf(ScopeConflictError);
     expect(await bodiesOf(database.admin, 'items')).toEqual(['a.1', 'a.2', 'b.1']);
   });
 
-  it('работа, поймавшая ошибку запроса, — откат транзакции (CommitRolledBackError), а не ошибка проверки контекста', async () => {
+  it('a work that caught a query error — a transaction rollback (CommitRolledBackError), not a context check error', async () => {
     const outcome = await rejectionOf(
       withScope(database.appDb, scope, PROJECT.a, async (_tx, client) => {
         await client.query('SELECT 1 / 0').catch(() => undefined);
-        return 'вернула успех';
+        return 'returned success';
       }),
     );
     expect(outcome).toBeInstanceOf(CommitRolledBackError);
   });
 
-  it('вложенный withScope (точка сохранения): localSettings со сменой роли или параметром области — отказ ЭТОЙ функции, роль и область внешней работы те же', async () => {
+  it('a nested withScope (a savepoint): localSettings with a role change or a scope parameter is a refusal of THIS function, the role and the scope of the outer work stay the same', async () => {
     const outcomes: string[] = [];
     const after = await withScope(database.appDb, scope, PROJECT.a, async (_tx, client) => {
       for (const forbidden of [
         { role: database.roles.reader },
         { Session_Authorization: database.roles.reader },
         { 'app.project_id': PROJECT.b },
-        { [scope.reasonSetting]: 'подделка причины' },
+        { [scope.reasonSetting]: 'a forged reason' },
       ]) {
         const error = await rejectionOf(
           withScope(database.appDb, scope, PROJECT.a, async () => undefined, { localSettings: forbidden }),
         );
         outcomes.push(
-          String(error).includes(`localSettings.${Object.keys(forbidden)[0]}`) ? 'отказ' : String(error),
+          String(error).includes(`localSettings.${Object.keys(forbidden)[0]}`) ? 'refused' : String(error),
         );
       }
       const { rows } = await client.query<{ role: string; context: string }>(
@@ -395,12 +395,12 @@ describeDb('изоляция области под ролью приложени
       return { ...rows[0], bodies: await bodies(client) };
     });
     expect({ outcomes, after }).toEqual({
-      outcomes: ['отказ', 'отказ', 'отказ', 'отказ'],
+      outcomes: ['refused', 'refused', 'refused', 'refused'],
       after: { role: database.roles.app, context: PROJECT.a, bodies: ['a.1', 'a.2'] },
     });
   });
 
-  it('значение области проверяется до запроса; localSettings с параметром области — отказ', async () => {
+  it('the scope value is checked before the query; localSettings with the scope parameter is a refusal', async () => {
     let queries = 0;
     const counting = database.pool('app', 1);
     counting.on('acquire', () => {
@@ -409,7 +409,7 @@ describeDb('изоляция области под ролью приложени
     const db = drizzle(counting);
     for (const bad of ['', '   ', 'not-a-uuid', `${PROJECT.a}\0`]) {
       const error = await rejectionOf(withScope(db, scope, bad, async () => undefined));
-      expect(String(error)).toContain('значение области app.project_id');
+      expect(String(error)).toContain('scope value app.project_id');
     }
     const reserved = await rejectionOf(
       withScope(db, scope, PROJECT.a, async () => undefined, {
@@ -417,10 +417,10 @@ describeDb('изоляция области под ролью приложени
       }),
     );
     expect(String(reserved)).toContain('localSettings.app.project_id');
-    // Имена параметров Postgres регистр не различают; смена роли транзакции — тоже параметр.
+    // Postgres does not distinguish the case of parameter names; a transaction role change is a parameter too.
     for (const forbidden of [
       { 'App.Project_Id': PROJECT.b },
-      { [scope.reasonSetting.toUpperCase()]: 'подделка причины' },
+      { [scope.reasonSetting.toUpperCase()]: 'a forged reason' },
       { role: database.roles.reader },
       { session_authorization: database.roles.reader },
     ]) {
@@ -433,9 +433,9 @@ describeDb('изоляция области под ролью приложени
   });
 
   /**
-   * Параметры соединения, которые видит работа: pid (то же соединение), то,
-   * что задаёт обработчик connect, и свой параметр `app.*` (его Postgres не
-   * показывает в `pg_settings`, и базовая линия pg-runtime его не восстанавливает).
+   * The connection parameters the work sees: the pid (the same connection), what
+   * the connect handler sets, and an own `app.*` parameter (Postgres does not
+   * show it in `pg_settings`, and the pg-runtime baseline does not restore it).
    */
   const connectionSettings = async (pool: Pool): Promise<Record<string, string>> =>
     (
@@ -447,7 +447,7 @@ describeDb('изоляция области под ролью приложени
       )
     ).rows[0] ?? {};
 
-  /** Пул из одного соединения, обработчик connect которого задаёт параметры сессии SET. */
+  /** A pool of one connection whose connect handler sets session parameters with SET. */
   const poolSettingOnConnect = (url: string): Pool => {
     const pool = new Pool({ connectionString: url, max: 1 });
     pool.on('connect', (client) => {
@@ -479,18 +479,18 @@ describeDb('изоляция области под ролью приложени
       'withCrossScope',
       'maintenance',
       (db: NodePgDatabase & { $client: Pool }) =>
-        withCrossScope(db, scope, { reason: 'проверка базовой линии' }, async () => undefined),
+        withCrossScope(db, scope, { reason: 'a check of the baseline' }, async () => undefined),
     ],
   ] as const) {
-    it(`уборка соединения после ${name} возвращает его к состоянию после connect: SET из on(connect) остаётся (свой app.* — нет, предел pg-runtime назван в README)`, async () => {
+    it(`the connection cleanup after ${name} returns it to the state after connect: a SET from on(connect) stays (an own app.* does not, the pg-runtime limit is named in the README)`, async () => {
       const pool = poolSettingOnConnect(database.urls[role]);
       try {
         const before = await connectionSettings(pool);
         expect(before).toMatchObject(ON_CONNECT);
         await run(drizzle(pool));
-        // То же соединение (pid), параметры connect на месте; свой app.flavor стёрт уборкой.
+        // The same connection (pid), the connect parameters are in place; the own app.flavor is erased by the cleanup.
         expect(await connectionSettings(pool)).toEqual({ ...before, flavor: '' });
-        // Вторая работа на том же соединении: базовая линия — снимок первой выдачи, а не прошлой уборки.
+        // The second work on the same connection: the baseline is the snapshot of the first checkout, not of the previous cleanup.
         await run(drizzle(pool));
         expect(await connectionSettings(pool)).toEqual({ ...before, flavor: '' });
       } finally {
@@ -499,7 +499,7 @@ describeDb('изоляция области под ролью приложени
     });
   }
 
-  it('sessionBaseline: defaults проходит в pg-runtime как есть: уборка к значениям по умолчанию сессии', async () => {
+  it('sessionBaseline: defaults are passed to pg-runtime as is: cleanup to the session defaults', async () => {
     const pool = poolSettingOnConnect(database.urls.app);
     try {
       const before = await connectionSettings(pool);
@@ -520,7 +520,7 @@ describeDb('изоляция области под ролью приложени
     }
   });
 
-  it('уборка соединения: параметры стартового пакета (options, application_name) и ALTER ROLE … SET переживают withScope', async () => {
+  it('the connection cleanup: the startup packet parameters (options, application_name) and ALTER ROLE … SET survive withScope', async () => {
     const { role } = await database.extraRole('baseline');
     await database.admin.query(`ALTER ROLE ${role} SET statement_timeout = '7s'`);
     const url = new URL(database.urls.app);
@@ -546,7 +546,7 @@ describeDb('изоляция области под ролью приложени
     }
   });
 
-  it('временная таблица и курсор WITH HOLD работы области A не достаются работе области B на том же соединении', async () => {
+  it('a temporary table and a WITH HOLD cursor of the work of scope A do not go to the work of scope B on the same connection', async () => {
     const single = drizzle(database.pool('app', 1));
     await withScope(single, scope, PROJECT.a, async (_tx, client) => {
       await client.query('CREATE TEMP TABLE staging (body text)');
@@ -564,14 +564,14 @@ describeDb('изоляция области под ролью приложени
       withScope(single, scope, PROJECT.b, (_tx, client) => client.query('FETCH ALL FROM held')),
     );
     expect(sqlStateOf(cursor)).toBe('34000');
-    // Выключить уборку нельзя: состояние одной области досталось бы другой (JS без типов — отказ рантайма).
+    // The cleanup cannot be turned off: the state of one scope would go to another (JS without types is refused by the runtime).
     const refused = await rejectionOf(
       withScope(single, scope, PROJECT.a, async () => undefined, { resetSession: false } as never),
     );
     expect(String(refused)).toContain('resetSession: false');
   });
 
-  it('запрос, отложенный работой, после её возврата — отказ: ни запись, ни сессионный контекст не проходят мимо проверки', async () => {
+  it('a query deferred by the work is refused after the work returned: neither a write nor a session context passes the check', async () => {
     const single = database.pool('app', 1);
     let late: Promise<unknown> = Promise.resolve();
     await withScope(drizzle(single), scope, PROJECT.a, async (_tx, client) => {
@@ -579,7 +579,7 @@ describeDb('изоляция области под ролью приложени
         late = Promise.resolve().then(() =>
           Promise.all([
             client.query("SELECT set_config('app.project_id', $1, false)", [PROJECT.b]),
-            client.query("UPDATE items SET body = body || ' (поздно)'"),
+            client.query("UPDATE items SET body = body || ' (late)'"),
           ]),
         );
       });
@@ -590,7 +590,7 @@ describeDb('изоляция области под ролью приложени
     expect(await bodiesOf(database.admin, 'items')).toEqual(['a.1', 'a.2', 'b.1']);
   });
 
-  it('под transactionPooler сессионный set_config в обход текстового фильтра (EXECUTE в DO) не остаётся соседу', async () => {
+  it('under transactionPooler a session set_config bypassing the text filter (EXECUTE in DO) does not stay for a neighbour', async () => {
     const single = database.pool('app', 1);
     const inWork = await withScope(
       drizzle(single),
@@ -605,7 +605,7 @@ describeDb('изоляция области под ролью приложени
       },
       { transactionPooler: true },
     );
-    // Фильтр пропустил: значение в работе задано (иначе проверка ниже ничего не доказывала бы).
+    // The filter let it through: the value is set in the work (otherwise the check below would prove nothing).
     expect(inWork).toBe(PROJECT.a);
     expect(await bodiesOf(single, 'items')).toEqual([]);
     expect(
@@ -617,7 +617,7 @@ describeDb('изоляция области под ролью приложени
     ).toBe('');
   });
 
-  it('TRUNCATE в работе области — отказ сервера: право отозвано миграцией, строки всех областей на месте', async () => {
+  it('TRUNCATE in a scope work is a server refusal: the privilege is revoked by a migration, the rows of all scopes are in place', async () => {
     const error = await rejectionOf(
       withScope(database.appDb, scope, PROJECT.a, (_tx, client) => client.query('TRUNCATE items')),
     );
@@ -627,11 +627,11 @@ describeDb('изоляция области под ролью приложени
 });
 
 /**
- * Сентинел «не задано»: после первой транзакции с контекстом параметр в сессии
- * существует и равен '' — и строка с пустой областью (text) совпала бы с ним,
- * если бы политика сравнивала без NULLIF.
+ * The "not set" sentinel: after the first transaction with a context the parameter exists in the session
+ * and equals '' — and a row with an empty scope (text) would match it
+ * if the policy compared without NULLIF.
  */
-describeDb('пустая область text не совпадает с «не задано» [нужен PG_TEST_URL]', () => {
+describeDb('an empty text scope does not match "not set" [PG_TEST_URL required]', () => {
   let database: ScopeTestDatabase;
   let scope: ProjectScope;
 
@@ -652,7 +652,7 @@ describeDb('пустая область text не совпадает с «не �
     await database?.drop();
   });
 
-  it('до и после транзакции с контекстом запрос без контекста не видит строку с пустой областью', async () => {
+  it('before and after a transaction with a context a query without context does not see the row with an empty scope', async () => {
     const single = database.pool('app', 1);
     expect(await bodiesOf(single, 'labels')).toEqual([]);
     const inside = await withScope(drizzle(single), scope, 'x', async (_tx, client) =>

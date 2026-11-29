@@ -6,9 +6,9 @@ import type { ScopeProblem } from '../types/scope-problem.type';
 import { ownerRightsFacts } from './owner-rights-facts';
 
 /**
- * Пути мимо политик области, которых нет в таблицах: функции с правами
- * владельца, параметр области в определении функции, LEAKPROOF, сопоставления
- * пользователей внешних серверов (`ownerRightsFacts`).
+ * Paths past the scope policies that are not in the tables: functions with owner
+ * rights, the scope parameter in a function definition, LEAKPROOF, user mappings
+ * of foreign servers (`ownerRightsFacts`).
  */
 export async function ownerRightsProblems(client: PoolClient, scope: ProjectScope): Promise<ScopeProblem[]> {
   const problems: ScopeProblem[] = [];
@@ -19,27 +19,27 @@ export async function ownerRightsProblems(client: PoolClient, scope: ProjectScop
     if (facts.kind === 'mapping') {
       add(
         SCOPE_PROBLEM.userMapping,
-        `сопоставление пользователя ${facts.owner} на внешнем сервере ${facts.name}: внешние таблицы этого сервера читают данные под ролью сопоставления, а не под политиками сессии (DROP USER MAPPING или сопоставление только для роли сквозного доступа)`,
+        `the user mapping ${facts.owner} on the foreign server ${facts.name}: the foreign tables of this server read data under the mapping role, not under the session policies (DROP USER MAPPING or a mapping only for the cross-scope access role)`,
       );
       continue;
     }
-    const reached = `функция ${facts.name} (сессия до неё дотягивается: ${facts.paths.join(', ')})`;
+    const reached = `the function ${facts.name} (the session reaches it: ${facts.paths.join(', ')})`;
     if (facts.definer) {
       add(
         SCOPE_PROBLEM.securityDefiner,
-        `${reached} — SECURITY DEFINER, владелец «${facts.owner}» обходит политики области (суперпользователь, BYPASSRLS, член такой роли или роли сквозного доступа): тело видит и меняет строки всех областей — владельцем сделайте роль без обхода RLS или отзовите EXECUTE`,
+        `${reached} is SECURITY DEFINER, the owner "${facts.owner}" bypasses the scope policies (a superuser, BYPASSRLS, a member of such a role or of the cross-scope access role): the body sees and changes the rows of all scopes — make a role without RLS bypass the owner or revoke EXECUTE`,
       );
     }
     if (facts.sets_scope) {
       add(
         SCOPE_PROBLEM.routineSetsScope,
-        `${reached} задаёт ${scope.setting} или ${scope.reasonSetting} в своём определении (SET …): внутри неё запросы видят другую область, а сверка контекста к концу работы этого не видит`,
+        `${reached} sets ${scope.setting} or ${scope.reasonSetting} in its definition (SET …): inside it queries see another scope, and the context check at the end of the work does not see this`,
       );
     }
     if (facts.leakproof) {
       add(
         SCOPE_PROBLEM.leakproofFunction,
-        `${reached} объявлена LEAKPROOF: планировщик вычисляет её условие до политик, на строках всех областей, и ошибка или notice выносят чужие значения`,
+        `${reached} is declared LEAKPROOF: the planner evaluates its condition before the policies, on the rows of all scopes, and an error or a notice carries other scopes' values out`,
       );
     }
   }

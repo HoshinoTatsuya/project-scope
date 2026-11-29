@@ -2,18 +2,18 @@ import { CLIENT_MISUSE, TransactionClientMisuseError } from '@hoshinotatsuya/pg-
 import type { PoolClient } from 'pg';
 
 /**
- * Работа вызывающего и проверка после неё на одном соединении транзакции. Как
- * только работа вернулась (успехом или отказом), её запросы — отказ
- * `TransactionClientMisuseError` (как у pg-runtime после конца работы): иначе
- * запрос, отложенный работой (`setImmediate`, незаждённый промис), попал бы в
- * транзакцию между её концом и проверкой — после сверки контекста, до COMMIT.
+ * The caller's work and the check after it on one transaction connection. As
+ * soon as the work returned (with success or a refusal), its queries are refused with
+ * `TransactionClientMisuseError` (as in pg-runtime after the end of a work): otherwise
+ * a query deferred by the work (`setImmediate`, a promise not awaited) would get into
+ * the transaction between its end and the check — after the context check, before COMMIT.
  *
- * Запросы работы идут и через сырое соединение, и через `tx` drizzle — оба
- * через одно соединение, поэтому закрывается сам его метод `query` (своё
- * свойство экземпляра поверх метода прототипа) и возвращается в прежнее
- * состояние до выхода: COMMIT pg-runtime шлёт уже без него. Проверка после
- * работы идёт тем же соединением pg-runtime (под пулером — через его фильтр):
- * она только читает параметры, а сессионные значения сбрасывает сам pg-runtime
+ * The work's queries go both through the raw connection and through the drizzle `tx` — both
+ * through one connection, so its `query` method itself is closed (an own
+ * instance property over the prototype method) and returned to the previous
+ * state before leaving: pg-runtime sends COMMIT already without it. The check after the
+ * work goes through the same pg-runtime connection (under a pooler, through its filter):
+ * it only reads the parameters, and the session values are reset by pg-runtime itself
  * (`resetAppSettings`).
  */
 export async function fencedWork<T>(

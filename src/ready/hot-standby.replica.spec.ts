@@ -17,12 +17,12 @@ const REPLICA_URL = process.env.PG_REPLICA_URL;
 const describeReplica = REPLICA_URL ? describe : describe.skip;
 
 /**
- * Горячая реплика в восстановлении не пишет вовсе: эталон политик там не
- * построить, и проверка — отказ `undetermined`, а не «готово». С эталоном с
- * основного (`canonicalFrom`) реплика проверяется целиком. Работа области на
- * реплике читает только свою область.
+ * A hot standby in recovery does not write at all: the policy reference cannot be
+ * built there, and the check is an `undetermined` refusal, not "ready". With the reference from
+ * the primary (`canonicalFrom`) the replica is checked entirely. A scope work on the
+ * replica reads only its own scope.
  */
-describeReplica('assertScopeReady и withScope на горячей реплике [нужен PG_REPLICA_URL]', () => {
+describeReplica('assertScopeReady and withScope on a hot standby [PG_REPLICA_URL required]', () => {
   let database: ScopeTestDatabase;
   let scope: ProjectScope;
   let replicaApp: Pool;
@@ -46,7 +46,7 @@ describeReplica('assertScopeReady и withScope на горячей реплик�
       return target.toString();
     };
     replicaApp = new Pool({ connectionString: url(REPLICA_URL as string), max: 2 });
-    // Реплика догоняет основной: ждём строки таблиц области.
+    // The replica catches up with the primary: we wait for the rows of the scope tables.
     const replicaAdmin = new URL(REPLICA_URL as string);
     replicaAdmin.pathname = new URL(database.urls.app).pathname;
     const watcher = new Pool({ connectionString: replicaAdmin.toString(), max: 1 });
@@ -72,12 +72,12 @@ describeReplica('assertScopeReady и withScope на горячей реплик�
     await database?.drop();
   });
 
-  it('эталон на реплике не построить — undetermined; с canonicalFrom основного — готово', async () => {
+  it('the reference cannot be built on the replica — undetermined; with canonicalFrom of the primary — ready', async () => {
     expect(await problemsOf(replicaApp, scope)).toEqual([[SCOPE_PROBLEM.undetermined, null]]);
     expect(await problemsOf(replicaApp, scope, { canonicalFrom: database.app })).toBe('ready');
   });
 
-  it('withScope на реплике читает только свою область, запись — отказ сервера', async () => {
+  it('withScope on the replica reads only its own scope, a write is a server refusal', async () => {
     const db = drizzle(replicaApp);
     const rows = await withScope(db, scope, PROJECT.a, async (_tx, client) =>
       (await client.query<{ body: string }>('SELECT body FROM items ORDER BY body')).rows.map(

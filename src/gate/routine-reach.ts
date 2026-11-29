@@ -1,11 +1,11 @@
 import type { RoutineFacts } from '../types/routine-facts.type';
 
 /**
- * Касается ли подпрограмма данных области — сама или через подпрограммы,
- * чьи имена встречаются в её тексте (в любом порядке создания). Ответ —
- * первая подпрограмма цепочки, которая касается области или чьё тело не
- * прочесть (`opaque`: «не определить» — то же, что «касается»); null — ни одна.
- * Перегрузки не различаются: лишнее ребро делает ответ строже, а не мягче.
+ * Whether a routine touches the scope data — by itself or through routines
+ * whose names occur in its text (in any order of creation). The answer is
+ * the first routine of the chain that touches the scope or whose body cannot
+ * be read (`opaque`: "cannot determine" is the same as "touches"); null — none.
+ * Overloads are not distinguished: an extra edge makes the answer stricter, not softer.
  */
 export function routineReach(
   routines: ReadonlyMap<string, RoutineFacts>,

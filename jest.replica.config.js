@@ -1,8 +1,8 @@
 /**
- * Проверки на горячей реплике (`pnpm test:replica`: scripts/with-replica.sh
- * поднимает основной сервер и потоковую реплику). Один файл, меньше 300
- * тестов, ≤2 воркера; без адреса реплики набор пропускается — и
- * jest-assert-no-skipped валит прогон.
+ * Checks on a hot standby (`pnpm test:replica`: scripts/with-replica.sh
+ * starts the primary server and a streaming replica). One file, fewer than 300
+ * tests, ≤2 workers; without the replica address the suite is skipped — and
+ * jest-assert-no-skipped fails the run.
  */
 
 /** @type {import('jest').Config} */

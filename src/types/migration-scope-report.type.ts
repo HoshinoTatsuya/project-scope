@@ -1,7 +1,7 @@
 export interface MigrationScopeReport {
   readonly violations: readonly string[];
-  /** Таблицы с колонкой области по миграциям — выборка гейта. */
+  /** Tables with the scope column by migrations — the sample of the gate. */
   readonly scopedTables: readonly string[];
-  /** Записи `notScoped`, которые понадобились миграциям. */
+  /** The `notScoped` entries that the migrations needed. */
   readonly usedNotScoped: readonly string[];
 }

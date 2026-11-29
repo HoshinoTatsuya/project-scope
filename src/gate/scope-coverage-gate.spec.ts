@@ -27,11 +27,11 @@ const scope = defineProjectScope({
   tables: ['items', 'notes'],
 });
 
-// Сам гейт — так, как его вызывает проект: два теста, оба обязаны быть зелёными.
+// The gate itself — as the project calls it: two tests, both must be green.
 scopeCoverageGate({ scope, schema, migrations: MIGRATIONS, minSchemaTables: 3, minMigrations: 2 });
 
 describe('evaluateScopeCoverage', () => {
-  it('миграции каталога drizzle-kit — по журналу meta/_journal.json', () => {
+  it('the migrations of a drizzle-kit directory — by the journal meta/_journal.json', () => {
     expect(readMigrationFiles(MIGRATIONS).map((file) => file.name)).toEqual([
       '0000_init.sql',
       '0001_notes.sql',
@@ -39,7 +39,7 @@ describe('evaluateScopeCoverage', () => {
     expect(() => readMigrationFiles(join(MIGRATIONS, 'absent'))).toThrow('ENOENT');
   });
 
-  it('отчёт: выборка и нарушения схемы и миграций вместе', () => {
+  it('the report: the sample and the violations of the schema and the migrations together', () => {
     const narrow = defineProjectScope({
       setting: scope.setting,
       column: scope.column,
@@ -49,8 +49,8 @@ describe('evaluateScopeCoverage', () => {
     const report = evaluateScopeCoverage({ scope: narrow, schema, migrations: MIGRATIONS });
     expect(report).toEqual({
       violations: [
-        'схема: notes с колонкой project_id не в списке области — защита её не касается',
-        'notes: колонка project_id есть, а в списке области таблицы нет',
+        'schema: notes with the column project_id is not in the scope list — the protection does not cover it',
+        'notes: the column project_id exists, but the table is not in the scope list',
       ],
       schemaTables: 3,
       migrations: 2,
@@ -59,13 +59,13 @@ describe('evaluateScopeCoverage', () => {
     });
   });
 
-  it('пустые схема и миграции — нарушений ноль, но выборка нулевая (гейт краснеет на ней)', () => {
+  it('an empty schema and migrations — zero violations, but the sample is empty (the gate goes red on it)', () => {
     expect(evaluateScopeCoverage({ scope, schema: {}, migrations: [] })).toEqual({
       violations: [
-        'схема: items в списке области, а в схеме её нет',
-        'схема: notes в списке области, а в схеме её нет',
-        'items в списке области, а миграции её не создают',
-        'notes в списке области, а миграции её не создают',
+        'schema: items is in the scope list, but it is not in the schema',
+        'schema: notes is in the scope list, but it is not in the schema',
+        'items is in the scope list, but the migrations do not create it',
+        'notes is in the scope list, but the migrations do not create it',
       ],
       schemaTables: 0,
       migrations: 0,
@@ -74,9 +74,9 @@ describe('evaluateScopeCoverage', () => {
     });
   });
 
-  it('notScoped, понадобившийся только схеме (.existing()), миграциям «лишним» не считается; ненужный — нарушение', () => {
+  it('notScoped needed only by the schema (.existing()) is not "extra" for the migrations; an unneeded one is a violation', () => {
     const statsMv = pgMaterializedView('stats_mv', { projectId: uuid('project_id') }).existing();
-    const reason = 'агрегат читает только роль сквозного доступа';
+    const reason = 'the aggregate is read only by the cross-scope access role';
     expect(
       evaluateScopeCoverage({
         scope,
@@ -88,21 +88,21 @@ describe('evaluateScopeCoverage', () => {
     expect(
       evaluateScopeCoverage({ scope, schema, migrations: MIGRATIONS, notScoped: { stats_mv: reason } })
         .violations,
-    ).toEqual(['notScoped.stats_mv: не понадобилось — уберите запись']);
+    ).toEqual(['notScoped.stats_mv: not needed — remove the entry']);
   });
 
-  it('notScoped, понадобившийся только МИГРАЦИЯМ, схеме «лишним» не считается; короткая причина — одна запись, а не от каждого гейта', () => {
+  it('notScoped needed only by the MIGRATIONS is not "extra" for the schema; a short reason is one entry, not one from each gate', () => {
     const migrations = [
       ...readMigrationFiles(MIGRATIONS),
       { name: '0002_copy.sql', sql: 'CREATE TABLE copy AS SELECT * FROM plain;' },
     ];
-    const reason = 'копия справочника без строк проектов';
+    const reason = 'a copy of a lookup table without project rows';
     expect(
       evaluateScopeCoverage({ scope, schema, migrations, notScoped: { copy: reason } }).violations,
     ).toEqual([]);
     expect(
       evaluateScopeCoverage({ scope, schema, migrations, notScoped: { copy: '\u200b'.repeat(30) } })
         .violations,
-    ).toEqual(['допущение copy: причина короче 20 символов — объясните, почему']);
+    ).toEqual(['allowance copy: the reason is shorter than 20 characters — explain why']);
   });
 });

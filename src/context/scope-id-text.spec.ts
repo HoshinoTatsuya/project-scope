@@ -15,7 +15,7 @@ describe('scopeIdText', () => {
     [SCOPE_COLUMN_TYPE.bigint, 42, '42'],
     [SCOPE_COLUMN_TYPE.bigint, -7n, '-7'],
     [SCOPE_COLUMN_TYPE.integer, '-2147483648', '-2147483648'],
-    // Одна область — один текст: по нему сверяется вложенность.
+    // One scope — one text: nesting is checked by it.
     [SCOPE_COLUMN_TYPE.integer, '-0', '0'],
     [SCOPE_COLUMN_TYPE.bigint, -0, '0'],
   ])('%s: %p → %p', (type, input, expected) => {
@@ -24,10 +24,10 @@ describe('scopeIdText', () => {
 
   it.each([
     [SCOPE_COLUMN_TYPE.uuid, ''],
-    // Пустое значение для text и varchar: формат его не ловит, только запрет пустого.
+    // An empty value for text and varchar: the format does not catch it, only the ban on empty values does.
     [SCOPE_COLUMN_TYPE.text, ''],
     [SCOPE_COLUMN_TYPE.varchar, ''],
-    // Одиночные суррогаты: Node кодирует оба в U+FFFD — разные значения стали бы одной областью.
+    // Lone surrogates: Node encodes both as U+FFFD — different values would become one scope.
     [SCOPE_COLUMN_TYPE.text, 'a\ud800b'],
     [SCOPE_COLUMN_TYPE.varchar, 'a\udc00b'],
     [SCOPE_COLUMN_TYPE.uuid, 'not-a-uuid'],
@@ -48,15 +48,15 @@ describe('scopeIdText', () => {
     [SCOPE_COLUMN_TYPE.text, 'acme '],
     [SCOPE_COLUMN_TYPE.text, ' tenant'],
     [SCOPE_COLUMN_TYPE.text, 'ac\u3164me'],
-    // Заполнитель, устойчивый к NFKC: ловит только запрет Default_Ignorable_Code_Point.
+    // A filler that survives NFKC: only the ban on Default_Ignorable_Code_Point catches it.
     [SCOPE_COLUMN_TYPE.text, 'ac\u115fme'],
     [SCOPE_COLUMN_TYPE.text, 'tenant-e\u0301'],
     [SCOPE_COLUMN_TYPE.text, '\uff41\uff43\uff4d\uff45'],
-  ])('%s: %p — отказ до запроса', (type, input) => {
-    expect(() => scopeIdText(scopeOf(type), input)).toThrow('значение области app.scope');
+  ])('%s: %p is refused before the query', (type, input) => {
+    expect(() => scopeIdText(scopeOf(type), input)).toThrow('scope value app.scope');
   });
 
-  it('значение области в текст отказа не попадает: он уходит в логи', () => {
+  it('the scope value does not get into the refusal text: it goes to logs', () => {
     const secret = 'tenant-secret-0001';
     for (const [type, input] of [
       [SCOPE_COLUMN_TYPE.uuid, secret],

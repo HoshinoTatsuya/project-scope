@@ -51,7 +51,7 @@ export const createScopeTestDatabase = async (): Promise<ScopeTestDatabase> => {
   };
   const app = pool('app', 10);
   const maintenance = pool('maintenance', 4);
-  // Контроль фикстуры: роли действительно без суперправ и без BYPASSRLS.
+  // A fixture control: the roles really have no superuser rights and no BYPASSRLS.
   for (const [role, checked] of [
     ['app', app],
     ['maintenance', maintenance],
@@ -60,7 +60,7 @@ export const createScopeTestDatabase = async (): Promise<ScopeTestDatabase> => {
       'SELECT rolsuper AS superuser, rolbypassrls AS bypass FROM pg_roles WHERE rolname = current_user',
     );
     if (rows[0]?.superuser !== false || rows[0]?.bypass !== false) {
-      throw new Error(`роль ${role} обходит RLS: проверки изоляции под ней ничего не доказали бы`);
+      throw new Error(`the role ${role} bypasses RLS: isolation checks under it would prove nothing`);
     }
   }
   return {

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Основной сервер и горячая реплика (потоковая репликация) в docker: адрес
-# суперпользователя основного — в PG_TEST_URL, реплики — в PG_REPLICA_URL, затем
-# переданная команда. Контейнеры, сеть и тома удаляются в конце.
+# The primary server and a hot standby (streaming replication) in docker: the superuser
+# address of the primary goes to PG_TEST_URL, of the replica to PG_REPLICA_URL, then the
+# given command runs. Containers, the network and the volumes are removed at the end.
 set -euo pipefail
 IMAGE="${PG_TEST_IMAGE:-postgres:17-alpine}"
 TAG="project-scope-replica-$$"
@@ -21,7 +21,7 @@ wait_recovery() {
     fi
     sleep 0.5
   done
-  echo "${name} не поднялся" >&2
+  echo "${name} did not start" >&2
   docker logs "${name}" 2>&1 | tail -20 >&2
   return 1
 }

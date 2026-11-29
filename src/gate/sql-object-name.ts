@@ -2,9 +2,9 @@ import { SQL_NAME_PATTERN } from '../constants/sql-name-pattern.constant';
 import { unicodeIdentifier } from './unicode-identifier';
 
 /**
- * Имя так, как его хранит Postgres: простой идентификатор — в нижнем регистре,
- * в кавычках — как есть, юникодный `U&"…"` — раскрытым; схема public
- * опускается (так названы таблицы области).
+ * A name the way Postgres stores it: a plain identifier in lower case,
+ * a quoted one as is, a Unicode `U&"…"` one expanded; the public schema
+ * is omitted (this is how the scope tables are named).
  */
 export function sqlObjectName(raw: string): string {
   const parts = (raw.match(new RegExp(SQL_NAME_PATTERN.identifier, 'g')) ?? []).map((part) => {

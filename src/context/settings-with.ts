@@ -3,10 +3,10 @@ import type { ProjectScope } from '../types/project-scope.type';
 import type { ScopeTransactionOptions } from '../types/scope-transaction-options.type';
 
 /**
- * `localSettings` вызывающего плюс свой параметр. Отказ — параметры, которые
- * задаёт сама функция (контекст и причина области), и смена роли транзакции
- * (`ROLE_SETTINGS`). Имена параметров Postgres регистр не различают —
- * `App.Project_Id` тот же параметр, что `app.project_id`.
+ * The caller's `localSettings` plus its own parameter. A refusal are the parameters that
+ * the function itself sets (the context and the reason of the scope), and a change of the transaction role
+ * (`ROLE_SETTINGS`). Postgres does not distinguish the case of parameter names —
+ * `App.Project_Id` is the same parameter as `app.project_id`.
  */
 export function settingsWith(
   caller: string,
@@ -20,7 +20,7 @@ export function settingsWith(
   for (const key of Object.keys(own)) {
     if (reserved.has(key.trim().toLowerCase())) {
       throw new Error(
-        `${caller}: localSettings.${key} — параметр области или роли транзакции задаёт сама функция`,
+        `${caller}: localSettings.${key} — the scope parameter or the transaction role is set by the function itself`,
       );
     }
   }

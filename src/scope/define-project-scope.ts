@@ -7,14 +7,14 @@ import type { ScopeColumnType } from '../types/scope-column-type.type';
 import { normalizeTableName } from './normalize-table-name';
 
 /**
- * Описание области: параметр контекста, колонка, её тип и таблицы. Из него
- * строятся политики (`scopePolicySql`), контекст (`withScope`), проверка на
- * старте (`assertScopeReady`) и гейт (`scopeCoverageGate`) — одно описание на
- * все четыре, чтобы они не разошлись.
+ * The scope description: the context parameter, the column, its type and the tables. From it
+ * the policies (`scopePolicySql`), the context (`withScope`), the startup check
+ * (`assertScopeReady`) and the gate (`scopeCoverageGate`) are built — one description for
+ * all four, so that they do not drift apart.
  *
- * Всё, что уходит в SQL, проверяется здесь: имена — простые идентификаторы в
- * нижнем регистре, параметр — `префикс.имя`. Пустой список таблиц и повтор
- * таблицы — отказ.
+ * Everything that goes into SQL is checked here: the names are plain identifiers in
+ * lower case, the parameter is `prefix.name`. An empty table list and a repeated
+ * table are a refusal.
  */
 export function defineProjectScope<C extends ScopeColumnType>(
   options: ProjectScopeOptions<C>,
@@ -23,43 +23,45 @@ export function defineProjectScope<C extends ScopeColumnType>(
     throw new Error(`defineProjectScope: ${message}`);
   };
   if (typeof options.setting !== 'string' || !SCOPE_IDENTIFIER.setting.test(options.setting)) {
-    fail(`setting «${String(options.setting)}» — вида префикс.имя в нижнем регистре (app.project_id)`);
+    fail(`setting "${String(options.setting)}" must be prefix.name in lower case (app.project_id)`);
   }
   if (typeof options.column !== 'string' || !SCOPE_IDENTIFIER.name.test(options.column)) {
-    fail(`column «${String(options.column)}» — простой идентификатор в нижнем регистре`);
+    fail(`column "${String(options.column)}" must be a plain identifier in lower case`);
   }
   if (!Object.values<string>(SCOPE_COLUMN_TYPE).includes(options.columnType)) {
     fail(`columnType — ${Object.values(SCOPE_COLUMN_TYPE).join(' | ')}`);
   }
   if (!Array.isArray(options.tables) || options.tables.length === 0) {
-    fail('tables пуст — область без таблиц ничего не защищает');
+    fail('tables is empty — a scope without tables protects nothing');
   }
   const tables = options.tables.map((table) => {
     if (typeof table !== 'string' || !SCOPE_IDENTIFIER.qualifiedName.test(table)) {
-      fail(`таблица «${String(table)}» — имя или схема.имя в нижнем регистре`);
+      fail(`table "${String(table)}" must be a name or schema.name in lower case`);
     }
     return normalizeTableName(table);
   });
   const repeated = tables.filter((table, index) => tables.indexOf(table) !== index);
   if (repeated.length > 0) {
-    fail(`таблица повторена: ${[...new Set(repeated)].join(', ')}`);
+    fail(`table repeated: ${[...new Set(repeated)].join(', ')}`);
   }
   const maintenanceRole = options.maintenanceRole ?? null;
   if (maintenanceRole !== null && !SCOPE_IDENTIFIER.name.test(maintenanceRole)) {
-    fail(`maintenanceRole «${String(maintenanceRole)}» — простой идентификатор в нижнем регистре`);
+    fail(`maintenanceRole "${String(maintenanceRole)}" must be a plain identifier in lower case`);
   }
   const policyName = `scope_${options.setting.replace('.', '_')}`;
   const maintenancePolicyName = `${policyName}_maintenance`;
-  // Имена, производные от setting, не должны совпадать с производными другой
-  // области: политика `app.x_maintenance` назвалась бы как политика сквозного
-  // доступа области `app.x`, параметр `app.x_cross_reason` — как её причина.
+  // Names derived from setting must not coincide with the derived names of another
+  // scope: the policy `app.x_maintenance` would be named like the cross-scope access policy
+  // of the scope `app.x`, the parameter `app.x_cross_reason` like its reason.
   if (policyName.endsWith('_maintenance') || options.setting.endsWith('_cross_reason')) {
     fail(
-      `setting «${options.setting}» оканчивается на _maintenance или _cross_reason — так называются производные имена другой области`,
+      `setting "${options.setting}" ends with _maintenance or _cross_reason — these are the derived names of another scope`,
     );
   }
   if (maintenancePolicyName.length > SCOPE_IDENTIFIER.maxLength) {
-    fail(`имя политики «${maintenancePolicyName}» длиннее ${SCOPE_IDENTIFIER.maxLength}: короче setting`);
+    fail(
+      `policy name "${maintenancePolicyName}" is longer than ${SCOPE_IDENTIFIER.maxLength}: shorten setting`,
+    );
   }
   const scope: ProjectScope<C> = {
     setting: options.setting,

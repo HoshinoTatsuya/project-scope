@@ -22,31 +22,31 @@ import { sessionReset } from './session-reset';
 import { settingsWith } from './settings-with';
 
 /**
- * Работа в транзакции, несущей значение области: политики RLS таблиц области
- * пропускают только её строки — и запрос, в котором забыт `WHERE project_id`,
- * чужих строк не увидит и не запишет.
+ * A work in a transaction that carries the scope value: the RLS policies of the scope tables
+ * let only its rows through — and a query in which `WHERE project_id` is forgotten
+ * will not see and will not write other scopes' rows.
  *
- * Значение задаётся на ТРАНЗАКЦИЮ (`set_config(…, true)` = `SET LOCAL`, тем же
- * запросом, что таймауты pg-runtime): сессионный `SET` остался бы на
- * соединении пула и достался бы следующему владельцу, а под пулером в
- * transaction mode — чужому клиенту.
+ * The value is set for the TRANSACTION (`set_config(…, true)` = `SET LOCAL`, with the same
+ * query as the pg-runtime timeouts): a session `SET` would stay on the
+ * pool connection and go to the next owner, and under a
+ * transaction-mode pooler to someone else's client.
  *
- * Вложенный вызов: та же область на том же пуле — точка сохранения во внешней
- * транзакции; та же область на ДРУГОМ пуле — своя транзакция на своём
- * соединении; ДРУГОЕ значение той же области (на любом пуле), другая область на
- * том же пуле или вызов внутри сквозного доступа — `ScopeConflictError`.
+ * A nested call: the same scope on the same pool is a savepoint in the outer
+ * transaction; the same scope on ANOTHER pool is its own transaction on its own
+ * connection; ANOTHER value of the same scope (on any pool), another scope on
+ * the same pool or a call inside cross-scope access is a `ScopeConflictError`.
  *
- * К концу работы (до COMMIT) контекст обязан остаться тем же, а причины
- * сквозного доступа — не быть (`assertContextKept`); сессионные значения обоих
- * параметров сбрасывает pg-runtime (`scopeAppSettings`). Запросы, отложенные
- * работой, после её возврата — отказ (`fencedWork`). После транзакции
- * соединение чистится целиком (`resetSession` pg-runtime: временные таблицы,
- * курсоры WITH HOLD, параметры сессии) — кроме пулера в transaction mode, где
- * чистить нечего и нельзя (см. `sessionReset`).
+ * By the end of the work (before COMMIT) the context must stay the same, and a cross-scope
+ * access reason must not exist (`assertContextKept`); the session values of both
+ * parameters are reset by pg-runtime (`scopeAppSettings`). Queries deferred by the
+ * work after it returned are refused (`fencedWork`). After the transaction
+ * the connection is cleaned entirely (the pg-runtime `resetSession`: temporary tables,
+ * WITH HOLD cursors, session parameters) — except under a transaction-mode pooler, where
+ * there is nothing to clean and it is not possible (see `sessionReset`).
  *
- * Что значение области принадлежит пользователю запроса, проверяет вызывающий:
- * RLS отделяет области друг от друга, но не знает, кто их просит. Значения
- * области в тексты отказов не попадают: они уходят в логи.
+ * That the scope value belongs to the user of the request is checked by the caller:
+ * RLS separates scopes from each other, but does not know who asks for them. Scope
+ * values do not get into refusal texts: they go to logs.
  */
 export async function withScope<
   T,
@@ -69,8 +69,8 @@ export async function withScope<
   if (conflicting !== undefined) {
     throw new ScopeConflictError(
       conflicting.value === null
-        ? `withScope внутри сквозного доступа ${conflicting.setting}: область и сквозной доступ не смешиваются`
-        : `withScope(${scope.setting}) с другим значением внутри работы ${conflicting.setting}: одна цепочка вызовов — одна область`,
+        ? `withScope inside cross-scope access ${conflicting.setting}: a scope and cross-scope access do not mix`
+        : `withScope(${scope.setting}) with another value inside the work ${conflicting.setting}: one call chain — one scope`,
     );
   }
   const checked = (tx: Tx, client: PoolClient): Promise<T> =>
@@ -83,14 +83,14 @@ export async function withScope<
   if (outer !== undefined) {
     if (outer.setting !== scope.setting) {
       throw new ScopeConflictError(
-        `withScope(${scope.setting}) внутри транзакции области ${outer.setting} на том же пуле: две области в одной транзакции`,
+        `withScope(${scope.setting}) inside a transaction of the scope ${outer.setting} on the same pool: two scopes in one transaction`,
       );
     }
-    // Та же область на том же пуле: значение уже задано во внешней транзакции.
-    // Запрет смены роли и параметров области — и здесь: `set_config(…, true)`
-    // точки сохранения переживает RELEASE, и роль, сменённая вложенной работой,
-    // осталась бы до конца внешней. Сейчас localSettings под точкой сохранения
-    // отвергает и pg-runtime, но запрет этой функции не должен держаться на нём.
+    // The same scope on the same pool: the value is already set in the outer transaction.
+    // The ban on changing the role and the scope parameters applies here too: `set_config(…, true)`
+    // of a savepoint survives RELEASE, and a role changed by a nested work
+    // would stay until the end of the outer one. Right now pg-runtime also rejects localSettings under a savepoint,
+    // but the ban of this function must not rest on it.
     settingsWith('withScope', scope, options, scope.setting, value);
     return transactionKeepingFailure<T, Db, Tx>(db, checked, {
       ...options,

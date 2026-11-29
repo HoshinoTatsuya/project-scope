@@ -6,17 +6,17 @@ import type { ExpectedContext } from '../types/expected-context.type';
 import type { ProjectScope } from '../types/project-scope.type';
 
 /**
- * Конец работы, ДО COMMIT: параметры области те же, что задала функция. Работа,
- * сменившая контекст (`set_config(…, true)` во вложенной работе переживает
- * RELEASE точки сохранения), задавшая причину сквозного доступа (её читает
- * триггер аудита) или сессионный `SET` другой области, получает
- * `ScopeConflictError` — и транзакция откатывается вместе со своими `SET`.
+ * The end of the work, BEFORE COMMIT: the scope parameters are the ones the function set. A work
+ * that changed the context (`set_config(…, true)` in a nested work survives the
+ * RELEASE of a savepoint), set a cross-scope access reason (it is read by an
+ * audit trigger) or a session `SET` of another scope gets
+ * `ScopeConflictError` — and the transaction is rolled back together with its `SET`.
  *
- * Сессионные значения обоих параметров проверка не трогает: их сбрасывает
- * pg-runtime после работы, до COMMIT (`resetAppSettings` самой внешней
- * транзакции области, `scopeAppSettings`). Иначе `set_config(…, false)` из
- * работы остался бы на соединении пула, и следующий владелец соединения (под
- * пулером в transaction mode — сосед) «без контекста» видел бы эту область.
+ * The check does not touch the session values of both parameters: they are reset by
+ * pg-runtime after the work, before COMMIT (`resetAppSettings` of the outermost
+ * scope transaction, `scopeAppSettings`). Otherwise `set_config(…, false)` from the
+ * work would stay on the pool connection, and the next owner of the connection (under
+ * a transaction-mode pooler, a neighbour) "without context" would see this scope.
  */
 export async function assertContextKept(
   query: PoolClient['query'],
@@ -31,7 +31,7 @@ export async function assertContextKept(
     );
     row = rows[0];
   } catch (error) {
-    // Работа поймала ошибку запроса и вернула успех: COMMIT станет откатом, проверять нечего.
+    // The work caught a query error and returned success: COMMIT becomes a rollback, there is nothing to check.
     if ((error as { code?: unknown }).code === SQL_STATE.inFailedTransaction) {
       return;
     }
@@ -41,13 +41,13 @@ export async function assertContextKept(
   const reason = row?.reason ?? '';
   if (context !== (expected.value ?? '')) {
     throw new ScopeConflictError(
-      `контекст ${scope.setting} сменён внутри работы ${expected.value === null ? 'сквозного доступа' : 'области'}: ` +
-        'одна транзакция — одна область, смена контекста откатывается',
+      `context ${scope.setting} changed inside a ${expected.value === null ? 'cross-scope access' : 'scope'} work: ` +
+        'one transaction — one scope, a context change is rolled back',
     );
   }
   if (reason !== (expected.reason ?? '')) {
     throw new ScopeConflictError(
-      `${scope.reasonSetting} задан внутри работы ${expected.reason === null ? 'области: причину сквозного доступа задаёт только withCrossScope' : 'сквозного доступа: причина подменена'}`,
+      `${scope.reasonSetting} set inside a ${expected.reason === null ? 'scope work: only withCrossScope sets a cross-scope access reason' : 'cross-scope access work: the reason was replaced'}`,
     );
   }
 }

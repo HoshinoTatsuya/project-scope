@@ -1,99 +1,99 @@
 import { deepFreeze } from '../deep-freeze';
 
-/** Причины отказа `assertScopeReady`: каждая — отдельный способ, которым изоляция не действует. */
+/** Refusal reasons of `assertScopeReady`: each one is a separate way in which isolation does not work. */
 export const SCOPE_PROBLEM = {
-  /** Суперпользователь обходит RLS целиком, FORCE на него не действует. */
+  /** A superuser bypasses RLS entirely, FORCE does not apply to it. */
   superuser: 'superuser',
-  /** Атрибут BYPASSRLS: политики не применяются. */
+  /** The BYPASSRLS attribute: policies are not applied. */
   bypassRls: 'bypass-rls',
   /**
-   * Роль (текущая или роль входа) — с REPLICATION, входит в роль с суперправами,
-   * BYPASSRLS, REPLICATION или во встроенную роль доступа к файлам и программам
-   * сервера (`pg_execute_server_program`, `pg_read_server_files`,
-   * `pg_write_server_files`), или может исполнять функции чтения файлов сервера
-   * (`pg_read_binary_file`, `lo_import`…): слот логического декодирования,
-   * `SET ROLE`, `COPY … FROM PROGRAM` или чтение файла таблицы снимают изоляцию.
+   * A role (the current one or the login role) with REPLICATION, a member of a role with superuser rights,
+   * BYPASSRLS, REPLICATION or of a built-in role of access to server files and programs
+   * (`pg_execute_server_program`, `pg_read_server_files`,
+   * `pg_write_server_files`), or able to execute functions that read server files
+   * (`pg_read_binary_file`, `lo_import`…): a logical decoding slot,
+   * `SET ROLE`, `COPY … FROM PROGRAM` or reading a table file remove isolation.
    */
   escalation: 'escalation',
-  /** Сессия открыта под ролью сквозного доступа. */
+  /** The session is open under the cross-scope access role. */
   maintenanceRole: 'maintenance-role',
-  /** Роль приложения входит в роль сквозного доступа. */
+  /** The application role is a member of the cross-scope access role. */
   memberOfMaintenanceRole: 'member-of-maintenance-role',
   /**
-   * Параметр области или причины сквозного доступа задан вне транзакции
-   * (сессионный SET, ALTER ROLE/DATABASE … SET): запрос «без контекста» видел
-   * бы область, а причина ломает каждую работу области.
+   * The scope or cross-scope reason parameter is set outside a transaction
+   * (a session SET, ALTER ROLE/DATABASE … SET): a query "without context" would see
+   * the scope, and the reason breaks every scope work.
    */
   contextOutsideTransaction: 'context-outside-transaction',
   tableMissing: 'table-missing',
-  /** Колонки области нет или её тип не тот, что объявлен. */
+  /** The scope column is missing or its type is not the declared one. */
   columnMismatch: 'column-mismatch',
   rlsDisabled: 'rls-disabled',
-  /** RLS без FORCE: владелец таблицы её не проходит. */
+  /** RLS without FORCE: the table owner does not pass through it. */
   rlsNotForced: 'rls-not-forced',
-  /** Роль — владелец таблицы без FORCE: изоляции для неё нет прямо сейчас. */
+  /** The role is the table owner without FORCE: there is no isolation for it right now. */
   ownerWithoutForce: 'owner-without-force',
   policyMissing: 'policy-missing',
-  /** Политика области есть, но не та: выражение, команда, роли или вид. */
+  /** The scope policy exists, but it is not the right one: the expression, the command, the roles or the kind. */
   policyMismatch: 'policy-mismatch',
-  /** Другая разрешающая политика действует на роль: политики складываются через OR и расширяют доступ. */
+  /** Another permissive policy applies to the role: policies are combined with OR and widen access. */
   foreignPolicy: 'foreign-policy',
   /**
-   * Таблица с колонкой области (обычная, секционированная, внешняя) не в списке
-   * области и не секция/наследник таблицы списка: её строки не изолированы.
+   * A table with the scope column (regular, partitioned, foreign) that is not in the scope list
+   * and is not a partition/child of a listed table: its rows are not isolated.
    */
   unlistedTable: 'unlisted-table',
   /**
-   * Предок по наследованию таблицы области вне защиты: запрос к нему читает и
-   * меняет строки наследников по его политикам, TRUNCATE проверяет права только
-   * у него.
+   * An inheritance ancestor of a scope table outside the protection: a query to it reads and
+   * changes the rows of the children by its policies, TRUNCATE checks the privileges only
+   * on it.
    */
   inheritanceAncestor: 'inheritance-ancestor',
-  /** Материализованное представление над данными области: у него нет RLS, REFRESH выносит строки мимо политик. */
+  /** A materialized view over scope data: it has no RLS, REFRESH carries the rows past the policies. */
   materializedView: 'materialized-view',
-  /** Представление над данными области без `security_invoker = true`: политики применяются к его владельцу. */
+  /** A view over scope data without `security_invoker = true`: the policies are applied to its owner. */
   viewNotInvoker: 'view-not-invoker',
-  /** Правило (CREATE RULE) на данных области: действие исполняется правами владельца таблицы правила. */
+  /** A rule (CREATE RULE) on scope data: the action runs with the rights of the rule table owner. */
   rewriteRule: 'rewrite-rule',
   /**
-   * Внешний ключ на таблицу области без пары колонок области (проверка ключа и
-   * каскады идут мимо RLS — другая область меняет и удаляет строки, а вставка
-   * отвечает, есть ли чужая строка), или каскад в таблицу области из ОБЩЕЙ
-   * таблицы, которую роль сессии может менять.
+   * A foreign key to a scope table without a pair of scope columns (the key check and
+   * cascades go past RLS — another scope changes and deletes rows, and an insert
+   * answers whether another scope's row exists), or a cascade into a scope table from a SHARED
+   * table that the session role can change.
    */
   foreignKeyAcrossScopes: 'foreign-key-across-scopes',
-  /** Право TRUNCATE на таблицу области: TRUNCATE не проходит политики и стирает все области. */
+  /** The TRUNCATE privilege on a scope table: TRUNCATE does not pass the policies and erases all scopes. */
   truncatePrivilege: 'truncate-privilege',
-  /** Колонка области с недетерминированной колацией: `acme` и `ACME` — одна область для сравнения. */
+  /** A scope column with a nondeterministic collation: `acme` and `ACME` are one scope for comparison. */
   nondeterministicCollation: 'nondeterministic-collation',
   /**
-   * Функция или процедура SECURITY DEFINER, до которой сессия дотягивается
-   * (EXECUTE, триггер на таблице, которую она меняет, событийный триггер), а
-   * владелец обходит политики области: суперпользователь, BYPASSRLS, член такой
-   * роли, роль сквозного доступа или член её. Тело исполняется правами
-   * владельца и видит строки всех областей.
+   * A SECURITY DEFINER function or procedure that the session can reach
+   * (EXECUTE, a trigger on a table it changes, an event trigger), while the
+   * owner bypasses the scope policies: a superuser, BYPASSRLS, a member of such a
+   * role, the cross-scope access role or a member of it. The body runs with the rights of the
+   * owner and sees the rows of all scopes.
    */
   securityDefiner: 'security-definer',
   /**
-   * Функция, до которой сессия дотягивается, задаёт параметр области или
-   * причины в своём определении (`CREATE FUNCTION … SET app.project_id = …`):
-   * внутри неё запросы видят другую область, а сверка контекста к концу
-   * работы этого не видит.
+   * A function that the session can reach sets the scope or reason
+   * parameter in its definition (`CREATE FUNCTION … SET app.project_id = …`):
+   * inside it queries see another scope, and the context check at the end of
+   * the work does not see this.
    */
   routineSetsScope: 'routine-sets-scope',
   /**
-   * Функция LEAKPROOF вне `pg_catalog`, которую сессия может вызвать:
-   * планировщик применяет её условие ДО политик, на строках всех областей, и
-   * всё, что она выдаёт (ошибка, notice), выносит чужие значения.
+   * A LEAKPROOF function outside `pg_catalog` that the session can call:
+   * the planner applies its condition BEFORE the policies, on the rows of all scopes, and
+   * everything it emits (an error, a notice) carries other scopes' values out.
    */
   leakproofFunction: 'leakproof-function',
   /**
-   * Сопоставление пользователя внешнего сервера для роли сессии или PUBLIC:
-   * внешняя таблица этого сервера читает данные под ролью сопоставления, а не
-   * под политиками сессии (в том числе таблицы области этой же базы).
+   * A user mapping of a foreign server for the session role or PUBLIC:
+   * a foreign table of this server reads data under the mapping role, not
+   * under the session policies (including scope tables of the same database).
    */
   userMapping: 'user-mapping',
-  /** Проверку не удалось выполнить: «не смог определить» — отказ, а не пропуск. */
+  /** The check could not be performed: "could not determine" is a refusal, not a skip. */
   undetermined: 'undetermined',
 } as const;
 

@@ -4,20 +4,20 @@ import type { ProjectScope } from '../types/project-scope.type';
 import { reachableRolesSql } from './reachable-roles-sql';
 
 /**
- * Код и доступ, исполняемые НЕ правами сессии, до которых сессия дотягивается:
- * - функции и процедуры вне `pg_catalog` и `information_schema`, которые роль
- *   сессии может исполнить (EXECUTE), которые срабатывают триггером на
- *   отношении, которое она меняет, или событийным триггером (EXECUTE для
- *   триггера проверяется при CREATE TRIGGER, а не при срабатывании):
- *   - SECURITY DEFINER, если владелец обходит политики области —
- *     суперпользователь, BYPASSRLS, член роли с ними, роль сквозного доступа
- *     или член её (без контекста её политика пропускает все строки);
- *   - с параметром области или причины в определении (`SET app.project_id`);
- *   - LEAKPROOF: планировщик вычисляет её условие до политик;
- * - сопоставления пользователей внешних серверов для роли сессии и PUBLIC.
+ * Code and access that run NOT with the session's rights and that the session can reach:
+ * - functions and procedures outside `pg_catalog` and `information_schema` that the session
+ *   role can execute (EXECUTE), that fire as a trigger on a
+ *   relation it changes, or as an event trigger (EXECUTE for a
+ *   trigger is checked at CREATE TRIGGER, not at firing):
+ *   - SECURITY DEFINER, if the owner bypasses the scope policies —
+ *     a superuser, BYPASSRLS, a member of a role with them, the cross-scope access role
+ *     or a member of it (without context its policy lets all rows through);
+ *   - with the scope or reason parameter in the definition (`SET app.project_id`);
+ *   - LEAKPROOF: the planner evaluates its condition before the policies;
+ * - user mappings of foreign servers for the session role and PUBLIC.
  *
- * Функции расширений с правами владельца (`dblink_connect_u`) EXECUTE у
- * PUBLIC не имеют и сюда не попадают, пока их не выдали.
+ * Extension functions with owner rights (`dblink_connect_u`) do not have EXECUTE for
+ * PUBLIC and do not get here until they are granted.
  */
 export async function ownerRightsFacts(client: PoolClient, scope: ProjectScope): Promise<OwnerRightsFacts[]> {
   const { rows } = await client.query<OwnerRightsFacts>(

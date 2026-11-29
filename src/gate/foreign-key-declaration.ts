@@ -3,11 +3,11 @@ import type { ForeignKeyDeclaration } from '../types/foreign-key-declaration.typ
 import { sqlObjectName } from './sql-object-name';
 
 /**
- * Внешний ключ в элементе CREATE TABLE или действии ALTER TABLE ADD (без
- * `ADD`): ограничение таблицы `[CONSTRAINT имя] FOREIGN KEY (…) REFERENCES …`
- * или ограничение колонки `колонка тип … REFERENCES …`. Нет ключа — null.
- * Имя ключа без явного — то, что даст сервер: `таблица_колонки_fkey`
- * (без усечения до 63 байт).
+ * A foreign key in a CREATE TABLE element or an ALTER TABLE ADD action (without
+ * `ADD`): a table constraint `[CONSTRAINT name] FOREIGN KEY (…) REFERENCES …`
+ * or a column constraint `column type … REFERENCES …`. No key — null.
+ * The key name without an explicit one is what the server gives: `table_columns_fkey`
+ * (without truncation to 63 bytes).
  */
 export function foreignKeyDeclaration(table: string, element: string): ForeignKeyDeclaration | null {
   const namesOf = (list: string): string[] =>

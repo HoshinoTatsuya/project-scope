@@ -8,22 +8,22 @@ import { compareVersions } from './compare-versions';
 import { versionKey } from './version-key';
 
 /**
- * Пути миграций (относительно `dir`, через `/`) в порядке применения — ровно
- * те, что инструмент раскладки применит вперёд. Правила — по поведению самих
- * инструментов (ответы записаны в `src/testing/layout-oracle/answers.json`,
- * версии там же): drizzle-orm — журнал; Flyway — дерево, `V` с учётом
- * регистра, суффикс `.sql` в любом регистре, версии числами, `R__` последними
- * по описанию; golang-migrate — верхний уровень, `<номер>_<имя>.up.<любое
- * расширение>`; dbmate — верхний уровень, `<цифры>….sql`, по имени файла.
+ * The migration paths (relative to `dir`, with `/`) in the order of application — exactly
+ * those that the layout tool applies forward. The rules follow the behaviour of the
+ * tools themselves (the answers are recorded in `src/testing/layout-oracle/answers.json`,
+ * the versions are there too): drizzle-orm — the journal; Flyway — the tree, `V` case-sensitive,
+ * the `.sql` suffix in any case, versions as numbers, `R__` last
+ * by description; golang-migrate — the top level, `<number>_<name>.up.<any
+ * extension>`; dbmate — the top level, `<digits>….sql`, by the file name.
  *
- * Отказ (исключение), а не тихий пропуск:
- * - то, на чём отказывает сам инструмент: повтор версии, журнал drizzle с
- *   `when`, который не растёт (drizzle-orm на существующей базе такую запись
- *   пропускает), файл журнала, которого нет;
- * - файл, похожий на миграцию (`.sql` в любом регистре или имя по шаблону
- *   раскладки), которого инструмент не применит: в подкаталоге у
- *   golang-migrate и dbmate, вне журнала drizzle, с именем не по раскладке
- *   (колбэк Flyway `afterMigrate.sql`, `v2__…`) — гейт и база разошлись бы.
+ * A refusal (an exception), not a silent skip:
+ * - what the tool itself refuses on: a repeated version, a drizzle journal with
+ *   a `when` that does not grow (drizzle-orm skips such an entry on an existing database),
+ *   a journal file that does not exist;
+ * - a migration-like file (`.sql` in any case or a name by the layout
+ *   pattern) that the tool will not apply: in a subdirectory for
+ *   golang-migrate and dbmate, outside the drizzle journal, with a name not by the layout
+ *   (the Flyway callback `afterMigrate.sql`, `v2__…`) — the gate and the database would diverge.
  */
 export function orderedMigrations(dir: string, layout: MigrationLayout, files: MigrationDirectory): string[] {
   const base = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
@@ -31,16 +31,19 @@ export function orderedMigrations(dir: string, layout: MigrationLayout, files: M
   const refuse = (paths: readonly string[], why: string): never => {
     throw new Error(`readMigrationFiles (${layout}): ${paths.join(', ')} — ${why}`);
   };
-  /** Файлы, похожие на миграцию, которых инструмент не применит (кроме откатов `skip`). */
+  /** Migration-like files that the tool will not apply (except the `skip` undos). */
   const strays = (
     applied: readonly string[],
     skip: RegExp | null,
     looksLike: RegExp | null,
-    why = 'имя не по раскладке: инструмент такой файл не применит',
+    why = 'the name is not by the layout: the tool will not apply such a file',
   ): void => {
     const nested = files.nested.filter((path) => sqlLike(path) || (looksLike?.test(base(path)) ?? false));
     if (nested.length > 0) {
-      refuse(nested, 'файл в подкаталоге: инструмент подкаталоги не читает, такой файл не применится');
+      refuse(
+        nested,
+        'a file in a subdirectory: the tool does not read subdirectories, such a file is not applied',
+      );
     }
     const stray = files.visible.filter(
       (path) => sqlLike(path) && !applied.includes(path) && !(skip?.test(base(path)) ?? false),
@@ -49,7 +52,7 @@ export function orderedMigrations(dir: string, layout: MigrationLayout, files: M
       refuse(stray, why);
     }
   };
-  /** Повтор версии — отказ инструмента. */
+  /** A repeated version is a refusal of the tool. */
   const unique = <T extends { path: string }>(
     entries: T[],
     keyOf: (entry: T) => string,
@@ -60,7 +63,7 @@ export function orderedMigrations(dir: string, layout: MigrationLayout, files: M
       const key = keyOf(entry);
       const first = seen.get(key);
       if (first !== undefined) {
-        refuse([first, entry.path], `${what} ${key} встречается дважды — инструмент на этом отказывает`);
+        refuse([first, entry.path], `${what} ${key} occurs twice — the tool refuses on this`);
       }
       seen.set(key, entry.path);
     }
@@ -70,18 +73,18 @@ export function orderedMigrations(dir: string, layout: MigrationLayout, files: M
     case MIGRATION_LAYOUT.drizzle: {
       const journalPath = join(dir, 'meta', '_journal.json');
       if (!existsSync(journalPath)) {
-        // drizzle-kit без журнала: каталог на миграцию, порядок — по времени в имени.
+        // drizzle-kit without a journal: a directory per migration, the order is by the time in the name.
         const folders = files.visible.filter((path) => /^[^/]+\/migration\.sql$/.test(path));
         strays(folders, null, null);
         return [...folders].sort();
       }
       const raw = readFileSync(journalPath, 'utf8');
-      // BOM в начале: drizzle-orm разбирает журнал JSON.parse без его снятия и
-      // отказывает — гейт тоже отказывает, а не читает то, чего инструмент не применит.
+      // A BOM at the start: drizzle-orm parses the journal with JSON.parse without removing it and
+      // refuses — the gate refuses too, rather than reading what the tool will not apply.
       if (raw.startsWith('\ufeff')) {
         return refuse(
           ['meta/_journal.json'],
-          'начинается с BOM — drizzle-orm на нём отказывает (сохраните файл без BOM)',
+          'starts with a BOM — drizzle-orm refuses on it (save the file without a BOM)',
         );
       }
       let journal: { entries?: { tag?: unknown; when?: unknown }[] };
@@ -90,29 +93,29 @@ export function orderedMigrations(dir: string, layout: MigrationLayout, files: M
       } catch (error) {
         return refuse(
           ['meta/_journal.json'],
-          `не JSON (${error instanceof Error ? error.message : String(error)})`,
+          `not JSON (${error instanceof Error ? error.message : String(error)})`,
         );
       }
       if (!Array.isArray(journal.entries)) {
-        return refuse(['meta/_journal.json'], 'нет entries');
+        return refuse(['meta/_journal.json'], 'no entries');
       }
       let previous: { when: number; path: string } | null = null;
       const ordered = journal.entries.map((entry) => {
         const path = `${String(entry.tag)}.sql`;
         if (typeof entry.tag !== 'string' || !files.visible.includes(path)) {
-          return refuse([path], 'есть в журнале, а файла нет');
+          return refuse([path], 'is in the journal, but there is no file');
         }
-        // drizzle-orm применяет запись, только если её when БОЛЬШЕ when последней применённой.
+        // drizzle-orm applies an entry only if its when is GREATER than the when of the last applied one.
         if (typeof entry.when !== 'number' || !Number.isFinite(entry.when)) {
           return refuse(
             [path],
-            'в журнале нет числа when — drizzle-orm на существующей базе такую запись пропустит',
+            'the journal has no number when — drizzle-orm skips such an entry on an existing database',
           );
         }
         if (previous !== null && entry.when <= previous.when) {
           return refuse(
             [previous.path, path],
-            `when ${entry.when} не больше ${previous.when} у предыдущей записи журнала — drizzle-orm на существующей базе пропустит её (применяет только when больше последнего применённого)`,
+            `when ${entry.when} is not greater than ${previous.when} of the previous journal entry — drizzle-orm skips it on an existing database (it applies only a when greater than the last applied one)`,
           );
         }
         previous = { when: entry.when, path };
@@ -122,7 +125,7 @@ export function orderedMigrations(dir: string, layout: MigrationLayout, files: M
         ordered,
         null,
         null,
-        'нет в meta/_journal.json — drizzle не применит (внесите в журнал или уберите)',
+        'is not in meta/_journal.json — drizzle will not apply it (add it to the journal or remove it)',
       );
       return ordered;
     }
@@ -134,23 +137,23 @@ export function orderedMigrations(dir: string, layout: MigrationLayout, files: M
           return version === undefined ? [] : [{ path, version }];
         }),
         (entry) => versionKey(entry.version),
-        'версия',
+        'version',
       ).sort((a, b) => compareVersions(a.version, b.version));
-      // Описание R__ — имя без префикса и суффикса, `_` → пробел; порядок — по нему, как строки Java (UTF-16).
+      // The description of R__ is the name without the prefix and the suffix, `_` → space; the order is by it, as Java strings (UTF-16).
       const repeatable = unique(
         files.visible.flatMap((path) => {
           const description = new RegExp(`^R__(.+)${suffix}$`).exec(base(path))?.[1];
           return description === undefined ? [] : [{ path, description: description.replaceAll('_', ' ') }];
         }),
         (entry) => entry.description,
-        'описание повторяемой миграции',
+        'repeatable migration description',
       ).sort((a, b) => (a.description < b.description ? -1 : a.description > b.description ? 1 : 0));
       const applied = [...versioned, ...repeatable].map((entry) => entry.path);
       strays(applied, /^U\d/, null);
       return applied;
     }
     case MIGRATION_LAYOUT.golangMigrate: {
-      // Шаблон golang-migrate: ^([0-9]+)_(.*)\.(down|up)\.(.*)$, версия — uint64.
+      // The golang-migrate pattern: ^([0-9]+)_(.*)\.(down|up)\.(.*)$, the version is a uint64.
       const pattern = /^([0-9]+)_(.*)\.(down|up)\.(.*)$/;
       const up = files.visible.flatMap((path) => {
         const match = pattern.exec(base(path));
@@ -160,17 +163,17 @@ export function orderedMigrations(dir: string, layout: MigrationLayout, files: M
       if (huge.length > 0) {
         refuse(
           huge.map((entry) => entry.path),
-          'номер больше uint64: инструмент такой файл не применит',
+          'the number is greater than uint64: the tool will not apply such a file',
         );
       }
-      const applied = unique(up, (entry) => String(entry.version), 'версия')
+      const applied = unique(up, (entry) => String(entry.version), 'version')
         .sort((a, b) => (a.version < b.version ? -1 : a.version > b.version ? 1 : 0))
         .map((entry) => entry.path);
       strays(applied, /^[0-9]+_.*\.down\./, pattern);
       return applied;
     }
     case MIGRATION_LAYOUT.dbmate: {
-      // dbmate: ^(\d+).*\.sql$ (суффикс — строчными), версия — цифры строкой, порядок — по имени файла.
+      // dbmate: ^(\d+).*\.sql$ (the suffix in lower case), the version is digits as a string, the order is by the file name.
       const pattern = /^(\d+).*\.sql$/;
       const applied = unique(
         files.visible.flatMap((path) => {
@@ -178,7 +181,7 @@ export function orderedMigrations(dir: string, layout: MigrationLayout, files: M
           return version === undefined ? [] : [{ path, version }];
         }),
         (entry) => entry.version,
-        'версия',
+        'version',
       )
         .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
         .map((entry) => entry.path);
@@ -186,6 +189,6 @@ export function orderedMigrations(dir: string, layout: MigrationLayout, files: M
       return applied;
     }
     default:
-      return refuse([dir], `раскладка «${String(layout)}» неизвестна`);
+      return refuse([dir], `the layout "${String(layout)}" is unknown`);
   }
 }

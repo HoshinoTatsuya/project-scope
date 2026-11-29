@@ -1,16 +1,16 @@
-/** Подпрограмма или сопоставление пользователя, через которые сессия выходит из-под политик области. */
+/** A routine or a user mapping through which the session gets out from under the scope policies. */
 export interface OwnerRightsFacts {
-  /** `routine` — функция или процедура (`regprocedure`), `mapping` — сопоставление пользователя. */
+  /** `routine` is a function or a procedure (`regprocedure`), `mapping` is a user mapping. */
   kind: 'routine' | 'mapping';
-  /** Подпись функции или имя внешнего сервера. */
+  /** The function signature or the foreign server name. */
   name: string;
-  /** Владелец функции или роль сопоставления (`PUBLIC`). */
+  /** The function owner or the mapping role (`PUBLIC`). */
   owner: string;
-  /** Как сессия до неё дотягивается: `execute`, `trigger`, `event-trigger`. */
+  /** How the session reaches it: `execute`, `trigger`, `event-trigger`. */
   paths: string[];
-  /** SECURITY DEFINER, и владелец обходит политики области. */
+  /** SECURITY DEFINER, and the owner bypasses the scope policies. */
   definer: boolean;
-  /** Определение задаёт параметр области или причины (`proconfig`). */
+  /** The definition sets the scope or reason parameter (`proconfig`). */
   sets_scope: boolean;
   leakproof: boolean;
 }

@@ -3,10 +3,10 @@ import { quoteIdentifier } from '../scope/quote-identifier';
 import type { ProjectScope } from '../types/project-scope.type';
 
 /**
- * Политика роли сквозного доступа одной таблицы: все строки — только без
- * контекста области (см. `maintenancePredicateSql`). `quotedRoles` — роль в
- * кавычках (эталон на сервере строится с `PUBLIC`: сравниваются выражения, а
- * роли — отдельно).
+ * The policy of the cross-scope access role on one table: all rows — only without
+ * a scope context (see `maintenancePredicateSql`). `quotedRoles` is the role in
+ * quotes (the reference on the server is built with `PUBLIC`: the expressions are compared, and
+ * the roles separately).
  */
 export function maintenancePolicySql(scope: ProjectScope, quotedTable: string, quotedRoles: string): string {
   const predicate = maintenancePredicateSql(scope);

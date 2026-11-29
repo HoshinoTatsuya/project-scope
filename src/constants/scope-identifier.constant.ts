@@ -1,11 +1,11 @@
 import { deepFreeze } from '../deep-freeze';
 
 /**
- * Формы имён, которые пакет вставляет в SQL. Таблица, колонка и роль — простой
- * идентификатор БЕЗ кавычек и точек в самом имени, в любом регистре: в SQL они
- * всегда уходят в кавычках, и имя в списке — ровно имя в базе (`"Document"`,
- * `"projectId"` у Prisma). Параметр — только нижний регистр: имена параметров
- * Postgres регистр не различает. Длина — предел идентификатора (63 байта).
+ * The forms of names that the package inserts into SQL. A table, a column and a role are a plain
+ * identifier WITHOUT quotes and dots in the name itself, in any case: in SQL they
+ * always go in quotes, and the name in the list is exactly the name in the database (`"Document"`,
+ * `"projectId"` in Prisma). A parameter is lower case only: Postgres does not distinguish the case
+ * of parameter names. The length is the identifier limit (63 bytes).
  */
 export const SCOPE_IDENTIFIER = {
   name: /^[A-Za-z_][A-Za-z0-9_$]{0,62}$/,

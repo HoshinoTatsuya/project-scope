@@ -12,9 +12,9 @@ import {
 } from '../../index';
 
 /**
- * Договор типов публичного API (компилируется спекой `type-contract.spec.ts`
- * и `pnpm typecheck`): строки `@ts-expect-error` — то, что типы обязаны
- * отвергать; без ошибки на такой строке компилятор сам отвечает TS2578.
+ * The type contract of the public API (compiled by the spec `type-contract.spec.ts`
+ * and `pnpm typecheck`): the `@ts-expect-error` lines are what the types must
+ * reject; without an error on such a line the compiler itself answers TS2578.
  */
 export async function contract(pool: Pool, anyColumnType: ScopeColumnType): Promise<void> {
   const db = drizzle(pool);
@@ -37,19 +37,19 @@ export async function contract(pool: Pool, anyColumnType: ScopeColumnType): Prom
     tables: ['items'],
   });
   await withScope(db, uuidScope, '0a0a0a0a-0000-4000-8000-00000000000a', async () => 1);
-  // @ts-expect-error — число для uuid-области отвергают типы, а не только рантайм
+  // @ts-expect-error — a number for a uuid scope is rejected by the types, not only by the runtime
   await withScope(db, uuidScope, 42, async () => 1);
   await withScope(db, bigintScope, 42n, async () => 1);
   await withScope(db, bigintScope, 42, async () => 1);
-  // Тип колонки известен лишь объединением — проверка за рантаймом.
+  // The column type is known only as a union — the check is left to the runtime.
   await withScope(db, wideScope, 42, async () => 1);
-  // @ts-expect-error — resetSession: false отвергают типы
+  // @ts-expect-error — resetSession: false is rejected by the types
   await withScope(db, uuidScope, 'x', async () => 1, { resetSession: false });
   await withScope(db, uuidScope, 'x', async () => 1, { resetSession: true, statementTimeoutMs: 1000 });
-  // @ts-expect-error — nested решает область, а не вызывающий
+  // @ts-expect-error — nested is decided by the scope, not by the caller
   await withScope(db, uuidScope, 'x', async () => 1, { nested: 'savepoint' });
-  await withCrossScope(db, uuidScope, { reason: 'ночная очистка старых документов' }, async () => 1, {
-    // @ts-expect-error — resetSession: false отвергают типы и у сквозного доступа
+  await withCrossScope(db, uuidScope, { reason: 'nightly cleanup of old documents' }, async () => 1, {
+    // @ts-expect-error — resetSession: false is rejected by the types for cross-scope access too
     resetSession: false,
   });
   const options: ScopeReadyOptions = { timeoutMs: 1000, canonicalFrom: pool };

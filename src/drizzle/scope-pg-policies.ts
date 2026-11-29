@@ -6,15 +6,15 @@ import { scopePredicateSql } from '../scope/scope-predicate-sql';
 import type { ProjectScope } from '../types/project-scope.type';
 
 /**
- * Те же политики, что `scopePolicySql`, — объектами drizzle для третьего
- * аргумента `pgTable` (вместе с `.enableRLS()`): drizzle-kit сгенерирует
- * `CREATE POLICY` и `ENABLE ROW LEVEL SECURITY`.
+ * The same policies as `scopePolicySql`, as drizzle objects for the third
+ * argument of `pgTable` (together with `.enableRLS()`): drizzle-kit generates
+ * `CREATE POLICY` and `ENABLE ROW LEVEL SECURITY`.
  *
- * FORCE и отзыв TRUNCATE drizzle-kit не генерирует — их добавляют в ту же
- * миграцию руками (`ALTER TABLE … FORCE ROW LEVEL SECURITY`, `REVOKE TRUNCATE
- * ON … FROM PUBLIC, CURRENT_USER`), иначе владелец таблицы политик не проходит
- * и TRUNCATE стирает все области. Пропуск FORCE ловят гейт и `assertScopeReady`,
- * право TRUNCATE — `assertScopeReady`.
+ * drizzle-kit does not generate FORCE and the TRUNCATE revocation — they are added to the same
+ * migration by hand (`ALTER TABLE … FORCE ROW LEVEL SECURITY`, `REVOKE TRUNCATE
+ * ON … FROM PUBLIC, CURRENT_USER`), otherwise the table owner does not pass the policies
+ * and TRUNCATE erases all scopes. A missing FORCE is caught by the gate and `assertScopeReady`,
+ * the TRUNCATE privilege by `assertScopeReady`.
  */
 export function scopePgPolicies(scope: ProjectScope): PgPolicy[] {
   const predicate = sql.raw(scopePredicateSql(scope));

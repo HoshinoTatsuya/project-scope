@@ -18,7 +18,7 @@ const scopeOf = (tables: string[]): ProjectScope =>
 const SCOPE = scopeOf(['items']);
 const INIT = `CREATE TABLE "items" ("id" serial PRIMARY KEY, "project_id" uuid NOT NULL, "body" text);\n${scopePolicySql(SCOPE)}`;
 const PREDICATE = scopePredicateSql(SCOPE);
-const REASON = 'агрегат без строк проектов: читает только роль сквозного доступа';
+const REASON = 'an aggregate without project rows: read only by the cross-scope access role';
 
 const check = (migrations: string[], options: MigrationScopeOptions = {}, scope: ProjectScope = SCOPE) =>
   migrationScopeViolations(
@@ -28,44 +28,44 @@ const check = (migrations: string[], options: MigrationScopeOptions = {}, scope:
   ).violations;
 
 /**
- * Каждый случай — история миграций, после которой изоляция на живой базе
- * снята или обойдена. Гейт читает текст — рубеж против ошибок, а не против
- * умысла; но каждая из этих форм пишется и по ошибке.
+ * Each case is a migration history after which the isolation on a live database is
+ * removed or bypassed. The gate reads text — a line of defence against mistakes, not against
+ * intent; but each of these forms is also written by mistake.
  */
-describe('migrationScopeViolations: обходы защиты', () => {
-  it('контроль: защита из пакета (с политикой сквозного доступа и отзывом TRUNCATE) — чисто', () => {
+describe('migrationScopeViolations: protection bypasses', () => {
+  it('control: the protection from the package (with the cross-scope access policy and the TRUNCATE revocation) is clean', () => {
     expect(check([])).toEqual([]);
   });
 
-  const FOREIGN = ' — складывается с политикой области через OR и расширяет доступ';
-  const MAINTENANCE = ' — роль сквозного доступа видит все строки только без контекста области';
+  const FOREIGN = ' — it is combined with the scope policy through OR and widens access';
+  const MAINTENANCE = ' — the cross-scope access role sees all rows only without a scope context';
 
   it.each([
     [
-      'чужая разрешающая политика USING (true)',
+      'a foreign permissive policy USING (true)',
       'CREATE POLICY reports ON items FOR SELECT USING (true);',
-      `0001_m.sql: разрешающая политика reports на items${FOREIGN}`,
+      `0001_m.sql: the permissive policy reports on items${FOREIGN}`,
     ],
     [
-      'вторая политика «как сквозного доступа» на PUBLIC',
+      'a second policy "like the cross-scope access one" for PUBLIC',
       'CREATE POLICY scope_app_project_id_maintenance2 ON items TO PUBLIC USING (true);',
-      `0001_m.sql: разрешающая политика scope_app_project_id_maintenance2 на items${FOREIGN}`,
+      `0001_m.sql: the permissive policy scope_app_project_id_maintenance2 on items${FOREIGN}`,
     ],
     [
-      'политика сквозного доступа прежней формы (USING true)',
+      'a cross-scope access policy of the previous form (USING true)',
       'DROP POLICY scope_app_project_id_maintenance ON items; CREATE POLICY scope_app_project_id_maintenance ON items TO app_maintenance USING (true) WITH CHECK (true);',
-      `0001_m.sql: политика scope_app_project_id_maintenance на items не та, что строит пакет${MAINTENANCE}`,
+      `0001_m.sql: the policy scope_app_project_id_maintenance on items is not the one the package builds${MAINTENANCE}`,
     ],
     [
-      'политика сквозного доступа на PUBLIC',
+      'a cross-scope access policy for PUBLIC',
       `DROP POLICY scope_app_project_id_maintenance ON items; CREATE POLICY scope_app_project_id_maintenance ON items TO PUBLIC USING (NULLIF(current_setting('app.project_id', true), '') IS NULL) WITH CHECK (NULLIF(current_setting('app.project_id', true), '') IS NULL);`,
-      `0001_m.sql: политика scope_app_project_id_maintenance на items не та, что строит пакет${MAINTENANCE}`,
+      `0001_m.sql: the policy scope_app_project_id_maintenance on items is not the one the package builds${MAINTENANCE}`,
     ],
-  ])('%s — нарушение к концу истории', (_label, sql, message) => {
+  ])('%s is a violation by the end of the history', (_label, sql, message) => {
     expect(check([sql])).toEqual([message]);
   });
 
-  it('чужая политика, снятая позже, и ограничивающая политика — чисто', () => {
+  it('a foreign policy removed later and a restrictive policy are clean', () => {
     expect(
       check([
         'CREATE POLICY reports ON items FOR SELECT USING (true);',
@@ -74,23 +74,23 @@ describe('migrationScopeViolations: обходы защиты', () => {
     ).toEqual([]);
   });
 
-  it('эталон, спрятанный в литерал WITH CHECK, — политика не та (сравнивается текст целиком)', () => {
+  it('a reference hidden in a WITH CHECK literal — the policy is not the right one (the whole text is compared)', () => {
     const hidden = `DROP POLICY scope_app_project_id ON items; CREATE POLICY scope_app_project_id ON items AS PERMISSIVE FOR ALL TO PUBLIC USING (true) WITH CHECK (true OR $x$using (${PREDICATE}) with check (${PREDICATE})$x$ <> '');`;
     expect(check([hidden])).toEqual([
-      '0001_m.sql: политика scope_app_project_id на items не та: выражение не то, что строит пакет (USING и WITH CHECK)',
-      '0001_m.sql: items — защита области снята: нет политика scope_app_project_id',
-      'items в списке области, а к концу миграций защита не полная',
+      '0001_m.sql: the policy scope_app_project_id on items is not the right one: the expression is not the one the package builds (USING and WITH CHECK)',
+      '0001_m.sql: items — the scope protection is removed: no policy scope_app_project_id',
+      'items is in the scope list, but by the end of the migrations the protection is not complete',
     ]);
-    // Лишнее условие перед эталоном в USING: хвост «using (эталон) with check (эталон)» не совпадает.
+    // An extra condition before the reference in USING: the tail "using (reference) with check (reference)" does not match.
     const prefixed = `DROP POLICY scope_app_project_id ON items; CREATE POLICY scope_app_project_id ON items USING (true OR ${PREDICATE}) WITH CHECK (${PREDICATE});`;
     expect(check([prefixed])[0]).toBe(
-      '0001_m.sql: политика scope_app_project_id на items не та: выражение не то, что строит пакет (USING и WITH CHECK)',
+      '0001_m.sql: the policy scope_app_project_id on items is not the right one: the expression is not the one the package builds (USING and WITH CHECK)',
     );
   });
 
-  it('SELECT … INTO — новая таблица, которую разбор не понял: в notScoped с причиной или нарушение', () => {
+  it('SELECT … INTO is a new table that the parser did not understand: in notScoped with a reason or a violation', () => {
     expect(check(['SELECT * INTO items_copy FROM items;'])).toEqual([
-      '0001_m.sql: SELECT … INTO items_copy не разобран (новая таблица из запроса) — есть ли колонка project_id, не определить; внесите таблицу в список области или в notScoped с причиной',
+      '0001_m.sql: SELECT … INTO items_copy is not parsed (a new table from a query) — whether it has the column project_id cannot be determined; add the table to the scope list or to notScoped with a reason',
     ]);
     expect(check(['SELECT * INTO items_copy FROM items;'], { notScoped: { items_copy: REASON } })).toEqual(
       [],
@@ -103,10 +103,10 @@ describe('migrationScopeViolations: обходы защиты', () => {
     ).toEqual([]);
   });
 
-  it('материализованное представление над данными области — нарушение; notScoped или снятое позже — чисто', () => {
+  it('a materialized view over scope data is a violation; notScoped or removed later is clean', () => {
     const matview = 'CREATE MATERIALIZED VIEW items_mv AS SELECT * FROM items;';
     expect(check([matview])).toEqual([
-      '0001_m.sql: материализованное представление items_mv над данными области — у него нет RLS, REFRESH сохраняет строки, видимые обновившему, для всех',
+      '0001_m.sql: the materialized view items_mv over scope data — it has no RLS, REFRESH stores the rows visible to whoever refreshed it, for everyone',
     ]);
     expect(check([matview], { notScoped: { items_mv: REASON } })).toEqual([]);
     expect(check([matview, 'DROP MATERIALIZED VIEW items_mv;'])).toEqual([]);
@@ -115,9 +115,9 @@ describe('migrationScopeViolations: обходы защиты', () => {
     ).toEqual([]);
   });
 
-  it('представление без security_invoker — нарушение; с ним (в любой записи) или исправленное ALTER VIEW — чисто; цепочка судится', () => {
+  it('a view without security_invoker is a violation; with it (in any notation) or fixed by ALTER VIEW it is clean; a chain is judged', () => {
     expect(check(['CREATE VIEW items_v AS SELECT * FROM items;'])).toEqual([
-      '0001_m.sql: представление items_v над данными области без security_invoker = true — политики применяются к его владельцу',
+      '0001_m.sql: the view items_v over scope data without security_invoker = true — the policies are applied to its owner',
     ]);
     for (const invoker of [
       'security_invoker',
@@ -150,43 +150,43 @@ describe('migrationScopeViolations: обходы защиты', () => {
         'CREATE VIEW items_v WITH (security_invoker) AS SELECT * FROM items; CREATE VIEW totals AS SELECT count(*) FROM items_v;',
       ]),
     ).toEqual([
-      '0001_m.sql: представление totals над данными области без security_invoker = true — политики применяются к его владельцу',
+      '0001_m.sql: the view totals over scope data without security_invoker = true — the policies are applied to its owner',
     ]);
   });
 
-  it('CREATE SCHEMA с элементами, ROLLBACK, standard_conforming_strings, UESCAPE — то, что разбор читает не так, как сервер, — нарушение', () => {
+  it('CREATE SCHEMA with elements, ROLLBACK, standard_conforming_strings, UESCAPE — what the parser reads differently from the server — is a violation', () => {
     expect(check(['CREATE SCHEMA shadow CREATE TABLE leak (id int, project_id uuid);'])).toEqual([
-      '0001_m.sql: CREATE SCHEMA с элементами (CREATE TABLE … внутри) гейт не разбирает — разнесите на отдельные операторы',
+      '0001_m.sql: CREATE SCHEMA with elements (CREATE TABLE … inside) is not parsed by the gate — split it into separate statements',
     ]);
     expect(check(['CREATE SCHEMA IF NOT EXISTS archive AUTHORIZATION app;'])).toEqual([]);
     expect(
       check([
         'ALTER TABLE items NO FORCE ROW LEVEL SECURITY; BEGIN; ALTER TABLE items FORCE ROW LEVEL SECURITY; ROLLBACK;',
       ])[0],
-    ).toMatch(/^0001_m\.sql: ROLLBACK в миграции/);
+    ).toMatch(/^0001_m\.sql: ROLLBACK in a migration/);
     const scsOff = [
       'SET standard_conforming_strings = off',
       "SELECT 'a\\''",
       'ALTER TABLE items DISABLE ROW LEVEL SECURITY',
       "SELECT 'b\\''",
     ].join(';\n');
-    expect(check([scsOff])[0]).toMatch(/^0001_m\.sql: standard_conforming_strings в миграции/);
+    expect(check([scsOff])[0]).toMatch(/^0001_m\.sql: standard_conforming_strings in a migration/);
     expect(check(['CREATE TABLE leak (id int, U&"d!0061t!+000061" UESCAPE \'!\' int);'])[0]).toMatch(
       /UESCAPE/,
     );
   });
 
-  it('колонка области юникодным именем U&"…" — распознаётся (сервер раскрывает её в project_id)', () => {
+  it('the scope column with a Unicode name U&"…" is recognised (the server expands it to project_id)', () => {
     expect(check(['CREATE TABLE leak (id int, U&"proj\\0065ct_id" uuid);'])).toEqual([
-      '0001_m.sql: leak получает колонку project_id, а миграция не включает ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY, политика scope_app_project_id',
-      'leak: колонка project_id есть, а в списке области таблицы нет',
+      '0001_m.sql: leak gets the column project_id, but the migration does not enable ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY, policy scope_app_project_id',
+      'leak: the column project_id exists, but the table is not in the scope list',
     ]);
   });
 
-  it('SET SCHEMA уводит таблицу из-под имени списка — нарушение; CREATE TABLE IF NOT EXISTS существующей — не сбрасывает её защиту', () => {
+  it('SET SCHEMA moves a table away from the listed name — a violation; CREATE TABLE IF NOT EXISTS of an existing one does not reset its protection', () => {
     expect(check(['CREATE SCHEMA archive;', 'ALTER TABLE items SET SCHEMA archive;'])).toEqual([
-      'items в списке области, а миграции её не создают',
-      'archive.items: колонка project_id есть, а в списке области таблицы нет',
+      'items is in the scope list, but the migrations do not create it',
+      'archive.items: the column project_id exists, but the table is not in the scope list',
     ]);
     expect(
       check([
@@ -195,14 +195,14 @@ describe('migrationScopeViolations: обходы защиты', () => {
     ).toEqual([]);
   });
 
-  it('правило, GRANT роли сквозного доступа и роли доступа к файлам сервера, BYPASSRLS, SECURITY DEFINER над таблицей области — нарушение', () => {
+  it('a rule, a GRANT of the cross-scope access role and of a server file access role, BYPASSRLS, SECURITY DEFINER over a scope table are violations', () => {
     expect(
       check([
         'CREATE TABLE sink (id int);',
         'CREATE RULE wipe AS ON INSERT TO sink DO ALSO DELETE FROM items;',
       ]),
     ).toEqual([
-      '0002_m.sql: правило wipe на sink касается данных области — исполняется правами владельца таблицы; замените триггером',
+      '0002_m.sql: the rule wipe on sink concerns scope data — it runs with the rights of the table owner; replace it with a trigger',
     ]);
     expect(
       check([
@@ -212,12 +212,12 @@ describe('migrationScopeViolations: обходы защиты', () => {
       ]),
     ).toEqual([]);
     expect(check(['GRANT app_maintenance TO app;'])).toEqual([
-      '0001_m.sql: GRANT app_maintenance — членство в роли сквозного доступа или доступа к файлам сервера снимает изоляцию одной командой',
+      '0001_m.sql: GRANT app_maintenance — membership in the cross-scope access role or in a server file access role removes isolation with one command',
     ]);
     expect(check(['GRANT pg_execute_server_program, reports TO app;'])).toHaveLength(1);
     expect(check(['GRANT SELECT ON items TO app_maintenance; GRANT reports TO app;'])).toEqual([]);
     expect(check(['ALTER ROLE app BYPASSRLS;'])).toEqual([
-      '0001_m.sql: роль с BYPASSRLS — RLS к ней не применяется',
+      '0001_m.sql: a role with BYPASSRLS — RLS does not apply to it',
     ]);
     expect(check(['CREATE ROLE app2 LOGIN NOSUPERUSER NOBYPASSRLS;'])).toEqual([]);
     expect(
@@ -225,7 +225,7 @@ describe('migrationScopeViolations: обходы защиты', () => {
         'CREATE FUNCTION all_items() RETURNS SETOF items LANGUAGE sql SECURITY DEFINER AS $$ SELECT * FROM items $$;',
       ]),
     ).toEqual([
-      '0001_m.sql: функция SECURITY DEFINER над таблицей области — исполняется правами владельца, который политик не проходит',
+      '0001_m.sql: a SECURITY DEFINER function over a scope table — it runs with the rights of the owner, who does not pass the policies',
     ]);
     expect(
       check([
@@ -235,7 +235,7 @@ describe('migrationScopeViolations: обходы защиты', () => {
     expect(check(['ALTER FUNCTION all_items() SECURITY DEFINER;'])).toHaveLength(1);
   });
 
-  it('внешний ключ на таблицу области без пары колонок области — нарушение; с парой, исправленный позже или на таблицу вне области — чисто', () => {
+  it('a foreign key to a scope table without a pair of scope columns is a violation; with a pair, fixed later or to a table outside the scope it is clean', () => {
     const scope = scopeOf(['parents', 'children']);
     const parents = `CREATE TABLE parents (id serial PRIMARY KEY, project_id uuid NOT NULL, UNIQUE (project_id, id));\n${scopePolicySql(scope, { tables: ['parents'] })}`;
     const children = (keys: string) =>
@@ -246,19 +246,19 @@ describe('migrationScopeViolations: обходы защиты', () => {
         migrations.map((sql, index) => ({ name: `000${index}_m.sql`, sql })),
       ).violations;
     expect(run([parents, children(' REFERENCES parents (id) ON DELETE CASCADE')])).toEqual([
-      '0001_m.sql: внешний ключ children_parent_id_fkey children → parents без пары колонок project_id — проверка ключа и каскады идут мимо RLS; ключ (project_id, …) REFERENCES parents (project_id, …)',
+      '0001_m.sql: the foreign key children_parent_id_fkey children → parents without a pair of project_id columns — the key check and cascades go past RLS; key (project_id, …) REFERENCES parents (project_id, …)',
     ]);
     expect(
       run([parents, children(', CONSTRAINT fk FOREIGN KEY (parent_id) REFERENCES parents')])[0],
-    ).toContain('внешний ключ fk children → parents без пары колонок project_id — проверка ключа');
+    ).toContain('the foreign key fk children → parents without a pair of project_id columns — the key check');
     expect(
       run([parents, children(', FOREIGN KEY (project_id, parent_id) REFERENCES parents (project_id, id)')]),
     ).toEqual([]);
-    // Колонка области в ключе есть, но в паре не с колонкой области родителя.
+    // The scope column is in the key, but not paired with the scope column of the parent.
     expect(
       run([parents, children(', FOREIGN KEY (project_id, parent_id) REFERENCES parents (id, project_id)')]),
     ).toHaveLength(1);
-    // Форма drizzle-kit: отдельным ALTER TABLE, схема и колонки без пробела.
+    // The drizzle-kit form: a separate ALTER TABLE, the schema and the columns without a space.
     expect(
       run([
         parents,
@@ -286,22 +286,22 @@ describe('migrationScopeViolations: обходы защиты', () => {
     ).toHaveLength(1);
   });
 
-  it('колонка области переименована или снята — таблица больше не защищена этой областью: нарушение для таблицы списка', () => {
+  it('the scope column is renamed or dropped — the table is no longer protected by this scope: a violation for a listed table', () => {
     expect(check(['ALTER TABLE items RENAME COLUMN project_id TO owner_id;'])).toEqual([
-      'items в списке области, а колонки project_id в ней нет',
+      'items is in the scope list, but it has no column project_id',
     ]);
     expect(check(['ALTER TABLE items DROP COLUMN project_id;'])).toEqual([
-      'items в списке области, а колонки project_id в ней нет',
+      'items is in the scope list, but it has no column project_id',
     ]);
     expect(check(['ALTER TABLE items DROP COLUMN body;'])).toEqual([]);
     const plain = 'CREATE TABLE plain (id int, owner_id uuid);';
     expect(check([plain, 'ALTER TABLE plain RENAME COLUMN owner_id TO project_id;'])).toEqual([
-      '0002_m.sql: plain получает колонку project_id, а миграция не включает ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY, политика scope_app_project_id',
-      'plain: колонка project_id есть, а в списке области таблицы нет',
+      '0002_m.sql: plain gets the column project_id, but the migration does not enable ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY, policy scope_app_project_id',
+      'plain: the column project_id exists, but the table is not in the scope list',
     ]);
   });
 
-  it('наследник таблицы области от предка без колонки области — нарушение; предок с колонкой или NO INHERIT — чисто', () => {
+  it('a child of a scope table from an ancestor without the scope column is a violation; an ancestor with the column or NO INHERIT is clean', () => {
     const scope = scopeOf(['documents']);
     const protect = scopePolicySql(scope);
     const run = (migrations: string[]) =>
@@ -312,7 +312,7 @@ describe('migrationScopeViolations: обходы защиты', () => {
     const ancestor = 'CREATE TABLE entity (id serial, title text);';
     const child = `CREATE TABLE documents (project_id uuid NOT NULL, body text) INHERITS (entity);\n${protect}`;
     const message =
-      '0001_m.sql: documents наследует entity без колонки project_id — запрос к entity читает и меняет строки documents всех областей, TRUNCATE стирает их';
+      '0001_m.sql: documents inherits entity without the column project_id — a query to entity reads and changes the rows of documents of all scopes, TRUNCATE erases them';
     expect(run([ancestor, child])).toEqual([message]);
     expect(run([ancestor, child, 'ALTER TABLE documents NO INHERIT entity;'])).toEqual([]);
     expect(
@@ -322,9 +322,9 @@ describe('migrationScopeViolations: обходы защиты', () => {
         'ALTER TABLE documents INHERIT entity;',
       ]),
     ).toEqual([
-      '0002_m.sql: documents наследует entity без колонки project_id — запрос к entity читает и меняет строки documents всех областей, TRUNCATE стирает их',
+      '0002_m.sql: documents inherits entity without the column project_id — a query to entity reads and changes the rows of documents of all scopes, TRUNCATE erases them',
     ]);
-    // Двойник: предок — сама таблица области.
+    // A twin: the ancestor is the scope table itself.
     const both = scopeOf(['documents', 'archive']);
     expect(
       migrationScopeViolations(both, [
@@ -336,7 +336,7 @@ describe('migrationScopeViolations: обходы защиты', () => {
     ).toEqual([]);
   });
 
-  it('членство в роли сквозного доступа через CREATE ROLE … IN ROLE / ROLE и ALTER GROUP, REPLICATION — нарушение; двойники — чисто', () => {
+  it('membership in the cross-scope access role through CREATE ROLE … IN ROLE / ROLE and ALTER GROUP, REPLICATION is a violation; the twins are clean', () => {
     for (const sql of [
       'CREATE ROLE helper IN ROLE app_maintenance;',
       'CREATE USER helper LOGIN IN GROUP reports, app_maintenance;',
@@ -360,7 +360,7 @@ describe('migrationScopeViolations: обходы защиты', () => {
     }
   });
 
-  it('переход политики сквозного доступа так, как его пишет drizzle-kit (ALTER POLICY … TO … USING … WITH CHECK), — чисто; ALTER в чужую форму — нарушение', () => {
+  it('the transition of the cross-scope access policy as drizzle-kit writes it (ALTER POLICY … TO … USING … WITH CHECK) is clean; ALTER into a foreign form is a violation', () => {
     const maintenance = `NULLIF(current_setting('app.project_id', true), '') IS NULL`;
     const oldForm =
       'DROP POLICY scope_app_project_id_maintenance ON items; CREATE POLICY "scope_app_project_id_maintenance" ON "items" AS PERMISSIVE FOR ALL TO "app_maintenance" USING (true) WITH CHECK (true);';
@@ -375,7 +375,7 @@ describe('migrationScopeViolations: обходы защиты', () => {
         `ALTER POLICY "scope_app_project_id_maintenance" ON "items" TO public USING (${maintenance}) WITH CHECK (${maintenance});`,
       ]),
     ).toEqual([
-      '0001_m.sql: политика scope_app_project_id_maintenance на items не та, что строит пакет — роль сквозного доступа видит все строки только без контекста области',
+      '0001_m.sql: the policy scope_app_project_id_maintenance on items is not the one the package builds — the cross-scope access role sees all rows only without a scope context',
     ]);
     expect(
       check([
@@ -383,12 +383,12 @@ describe('migrationScopeViolations: обходы защиты', () => {
         'ALTER POLICY reports ON items RENAME TO reports_all;',
       ]),
     ).toEqual([
-      '0002_m.sql: разрешающая политика reports_all на items — складывается с политикой области через OR и расширяет доступ',
+      '0002_m.sql: the permissive policy reports_all on items — it is combined with the scope policy through OR and widens access',
     ]);
     expect(check([`ALTER POLICY scope_app_project_id ON items USING (${PREDICATE});`])).toEqual([]);
   });
 
-  it('внешний ключ без списка колонок родителя — по первичному ключу родителя', () => {
+  it('a foreign key without a list of parent columns — by the parent primary key', () => {
     const scope = scopeOf(['parents', 'children']);
     const run = (parentKey: string) =>
       migrationScopeViolations(scope, [
@@ -405,18 +405,18 @@ describe('migrationScopeViolations: обходы защиты', () => {
     expect(run('PRIMARY KEY (id)')).toHaveLength(1);
   });
 
-  it('ALTER VIEW SET/RESET security_invoker, правило на таблице и на представлении области, короткая причина notScoped — точные ответы', () => {
+  it('ALTER VIEW SET/RESET security_invoker, a rule on a table and on a scope view, a short notScoped reason — exact answers', () => {
     const view = 'CREATE VIEW items_v WITH (security_invoker) AS SELECT * FROM items;';
     const invokerOff =
-      '0001_m.sql: представление items_v над данными области без security_invoker = true — политики применяются к его владельцу';
+      '0001_m.sql: the view items_v over scope data without security_invoker = true — the policies are applied to its owner';
     expect(check([view, 'ALTER VIEW items_v RESET (security_invoker);'])).toEqual([invokerOff]);
     expect(check([view, 'ALTER VIEW items_v SET (security_invoker = false);'])).toEqual([invokerOff]);
     expect(check([view, 'ALTER VIEW items_v SET (security_barrier = true);'])).toEqual([]);
     expect(check(['CREATE RULE keep AS ON DELETE TO items DO INSTEAD NOTHING;'])).toEqual([
-      '0001_m.sql: правило keep на items касается данных области — исполняется правами владельца таблицы; замените триггером',
+      '0001_m.sql: the rule keep on items concerns scope data — it runs with the rights of the table owner; replace it with a trigger',
     ]);
     expect(check([view, 'CREATE RULE v_ins AS ON INSERT TO items_v DO INSTEAD NOTHING;'])).toEqual([
-      '0002_m.sql: правило v_ins на items_v касается данных области — исполняется правами владельца таблицы; замените триггером',
+      '0002_m.sql: the rule v_ins on items_v concerns scope data — it runs with the rights of the table owner; replace it with a trigger',
     ]);
     expect(
       check([
@@ -424,8 +424,8 @@ describe('migrationScopeViolations: обходы защиты', () => {
         'CREATE RULE copy AS ON INSERT TO sink DO ALSO INSERT INTO log VALUES (1);',
       ]),
     ).toEqual([]);
-    expect(check(['SELECT * INTO copy FROM items;'], { notScoped: { copy: 'короткая' } })).toEqual([
-      'допущение copy: причина короче 20 символов — объясните, почему',
+    expect(check(['SELECT * INTO copy FROM items;'], { notScoped: { copy: 'short one' } })).toEqual([
+      'allowance copy: the reason is shorter than 20 characters — explain why',
     ]);
   });
 });

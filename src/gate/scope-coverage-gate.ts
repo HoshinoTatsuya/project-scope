@@ -4,23 +4,23 @@ import type { ScopeCoverageOptions } from '../types/scope-coverage-options.type'
 import { evaluateScopeCoverage } from './evaluate-scope-coverage';
 
 /**
- * Гейт для jest: в спеке проекта — один вызов на область. Проверки:
- * выборка не выродилась (таблицы схемы, миграции, таблицы области — не меньше
- * порогов) И нарушений ноль. Первое без второго — «проверено» про пустое
- * множество, второе без первого — то же самое.
+ * The gate for jest: one call per scope in the project's spec. The checks:
+ * the sample did not degenerate (schema tables, migrations, scope tables — not fewer than the
+ * thresholds) AND zero violations. The first without the second is "checked" about an empty
+ * set, the second without the first is the same.
  */
 export function scopeCoverageGate(options: ScopeCoverageOptions): void {
-  describe(`покрытие области ${options.scope.setting}`, () => {
+  describe(`scope coverage ${options.scope.setting}`, () => {
     const report = evaluateScopeCoverage(options);
 
-    it('выборка не выродилась: схема, миграции и таблицы области найдены', () => {
+    it('the sample did not degenerate: the schema, the migrations and the scope tables were found', () => {
       expect(report.schemaTables).toBeGreaterThanOrEqual(options.minSchemaTables ?? 1);
       expect(report.migrations).toBeGreaterThanOrEqual(options.minMigrations ?? 1);
       expect(report.scopedInSchema.length).toBeGreaterThan(0);
       expect(report.scopedInMigrations.length).toBeGreaterThan(0);
     });
 
-    it('каждая таблица с колонкой области — в списке и под RLS с той миграции, что её создала', () => {
+    it('each table with the scope column is in the list and under RLS from the migration that created it', () => {
       expect(report.violations).toEqual([]);
     });
   });

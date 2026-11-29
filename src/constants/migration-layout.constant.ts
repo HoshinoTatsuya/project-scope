@@ -1,23 +1,23 @@
 import { deepFreeze } from '../deep-freeze';
 
 /**
- * Раскладка каталога миграций — какой инструмент их применяет. От неё зависят
- * состав (что применится вообще) и порядок; угадывать её по именам файлов
- * нельзя: строковая сортировка ставит Flyway `V10__` раньше `V2__`, а файл
- * вне журнала drizzle не применяется вовсе.
+ * The layout of the migrations directory — which tool applies them. It determines
+ * the composition (what is applied at all) and the order; guessing it from file names
+ * is not possible: string sorting puts Flyway `V10__` before `V2__`, and a file
+ * outside the drizzle journal is not applied at all.
  */
 export const MIGRATION_LAYOUT = {
-  /** drizzle-kit: `meta/_journal.json` (состав и порядок — из журнала) или каталоги `<время>_имя/migration.sql`. */
+  /** drizzle-kit: `meta/_journal.json` (composition and order come from the journal) or directories `<time>_name/migration.sql`. */
   drizzle: 'drizzle',
   /**
-   * Flyway: всё дерево; `V<версия>__имя.sql` (суффикс в любом регистре) по
-   * версии, `R__имя.sql` — после них по описанию; `U<версия>__` (откат) не
-   * применяется; повтор версии — отказ.
+   * Flyway: the whole tree; `V<version>__name.sql` (the suffix in any case) by
+   * version, `R__name.sql` after them by description; `U<version>__` (undo) is not
+   * applied; a repeated version is a refusal.
    */
   flyway: 'flyway',
-  /** golang-migrate: верхний уровень, `<номер>_имя.up.<любое расширение>` по номеру; `*.down.*` не применяется. */
+  /** golang-migrate: the top level, `<number>_name.up.<any extension>` by number; `*.down.*` is not applied. */
   golangMigrate: 'golang-migrate',
-  /** dbmate: верхний уровень, `<цифры>….sql` по имени файла строкой, только секция `-- migrate:up`. */
+  /** dbmate: the top level, `<digits>….sql` by the file name as a string, only the `-- migrate:up` section. */
   dbmate: 'dbmate',
 } as const;
 

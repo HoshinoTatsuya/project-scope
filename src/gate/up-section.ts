@@ -1,15 +1,15 @@
 /**
- * Текст миграции dbmate, который применяется вперёд: секция между
- * `-- migrate:up` и `-- migrate:down` (маркеры — с начала строки, как их ищет
- * dbmate). Файл без маркера `-- migrate:up` с начала строки и файл, где до
- * него есть операторы, dbmate не применяет (отказ) — гейт тоже отказывает, а
- * не читает весь текст.
+ * The text of a dbmate migration that is applied forward: the section between
+ * `-- migrate:up` and `-- migrate:down` (the markers at the start of a line, as
+ * dbmate looks for them). A file without the `-- migrate:up` marker at the start of a line and a file where
+ * there are statements before it are not applied by dbmate (a refusal) — the gate refuses too, rather than
+ * reading the whole text.
  */
 export function upSection(name: string, sql: string): string {
   const up = /^--\s*migrate:up\b.*$/m.exec(sql);
   if (up === null) {
     throw new Error(
-      `readMigrationFiles (dbmate): ${name} — нет строки «-- migrate:up» с начала строки: dbmate такой файл не применяет`,
+      `readMigrationFiles (dbmate): ${name} — no line "-- migrate:up" at the start of a line: dbmate does not apply such a file`,
     );
   }
   const before = sql
@@ -18,7 +18,7 @@ export function upSection(name: string, sql: string): string {
     .filter((line) => line.trim() !== '' && !/^\s*--/.test(line));
   if (before.length > 0) {
     throw new Error(
-      `readMigrationFiles (dbmate): ${name} — операторы до «-- migrate:up»: dbmate такой файл не применяет`,
+      `readMigrationFiles (dbmate): ${name} — statements before "-- migrate:up": dbmate does not apply such a file`,
     );
   }
   const rest = sql.slice(up.index + up[0].length);

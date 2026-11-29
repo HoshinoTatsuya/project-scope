@@ -2,18 +2,18 @@ import type { ProjectScope } from '../types/project-scope.type';
 import { quoteIdentifier } from './quote-identifier';
 
 /**
- * Условие политики: колонка равна значению контекста транзакции.
+ * The policy condition: the column equals the value of the transaction context.
  *
- * Незаданный контекст — NULL, а не пустая строка: `current_setting(…, true)`
- * отдаёт NULL, пока параметр в сессии не встречался, и `''` после того, как
- * транзакция с ним закончилась. `NULLIF(…, '')` сводит оба к NULL, а сравнение
- * с NULL не истинно ни для одной строки — ноль строк на чтении и отказ
- * WITH CHECK на записи. Без NULLIF пустая строка совпала бы со строкой, у
- * которой колонка (text) пуста, а у uuid-колонки дала бы ошибку приведения
- * вместо «нет строк». Сентинел «не задано» — NULL — не равен ни одному значению.
+ * An unset context is NULL, not an empty string: `current_setting(…, true)`
+ * returns NULL while the parameter has not appeared in the session, and `''` after the
+ * transaction with it ended. `NULLIF(…, '')` reduces both to NULL, and a comparison
+ * with NULL is not true for any row — zero rows on reads and a
+ * WITH CHECK refusal on writes. Without NULLIF an empty string would match a row
+ * whose column (text) is empty, and for a uuid column it would give a cast error
+ * instead of "no rows". The "not set" sentinel — NULL — equals no value.
  *
- * `current_setting` — STABLE: выражение вычисляется один раз на запрос, и
- * индекс по колонке области работает (замер — в README).
+ * `current_setting` is STABLE: the expression is computed once per query, and
+ * the index on the scope column works (the measurement is in the README).
  */
 export function scopePredicateSql(scope: ProjectScope): string {
   return `${quoteIdentifier(scope.column)} = NULLIF(current_setting('${scope.setting}', true), '')::${scope.columnType}`;

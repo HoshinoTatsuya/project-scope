@@ -3,7 +3,7 @@ import type { PoolClient } from 'pg';
 import type { PolicyFacts } from '../types/policy-facts.type';
 import { reachableRolesSql } from './reachable-roles-sql';
 
-/** Политики отношений одним запросом; «действует на роль» — на роль, чьими правами сессия может воспользоваться. */
+/** The policies of relations in one query; "applies to the role" means to a role whose rights the session can use. */
 export async function policyFacts(client: PoolClient, oids: readonly string[]): Promise<PolicyFacts[]> {
   const { rows } = await client.query<PolicyFacts>(
     `SELECT p.polrelid::text AS relation, p.polname::text AS name, p.polpermissive AS permissive,

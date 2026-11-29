@@ -1,13 +1,13 @@
 'use strict';
 /**
- * Цена политики области на чтении: таблица 1 000 000 строк (1000 областей по
- * 1000 строк), индекс по колонке области. Замер ДО политики (роль приложения,
- * RLS выключен) и ПОСЛЕ (`scopePolicySql`, контекст на транзакцию) — план и
- * время исполнения сервера (`EXPLAIN (ANALYZE)`), медиана и p95 по 300 запросам
- * со случайной областью.
+ * The cost of the scope policy on reads: a table of 1 000 000 rows (1000 scopes of
+ * 1000 rows), an index on the scope column. A measurement BEFORE the policy (the application role,
+ * RLS off) and AFTER (`scopePolicySql`, context per transaction) — the plan and
+ * the server execution time (`EXPLAIN (ANALYZE)`), the median and p95 over 300 queries
+ * with a random scope.
  *
- * Запуск: `pnpm build && scripts/with-postgres.sh node bench/policy-cost.cjs`
- * (нужен PG_TEST_URL суперпользователя: база и роль создаются и удаляются).
+ * Run: `pnpm build && scripts/with-postgres.sh node bench/policy-cost.cjs`
+ * (a superuser PG_TEST_URL is needed: the database and the role are created and removed).
  */
 const { randomUUID } = require('node:crypto');
 const { Client } = require('pg');
@@ -19,7 +19,7 @@ const RUNS = 300;
 
 const adminUrl = process.env.PG_TEST_URL;
 if (!adminUrl) {
-  throw new Error('нужен PG_TEST_URL');
+  throw new Error('PG_TEST_URL is required');
 }
 
 const quantile = (values, q) => {
@@ -89,7 +89,7 @@ async function main() {
     const { rows: projects } = await app.query('SELECT id::text AS id FROM projects ORDER BY n');
     const pick = (run) => projects[(run * 7919) % projects.length].id;
 
-    console.log('--- до: RLS выключен, фильтр в запросе');
+    console.log('--- before: RLS off, the filter in the query');
     await measure(app, 'count, WHERE', 'SELECT count(*) FROM items WHERE project_id = $1', pick);
     await measure(app, 'page 50, WHERE', 'SELECT * FROM items WHERE project_id = $1 ORDER BY id LIMIT 50', pick);
 
@@ -101,11 +101,11 @@ async function main() {
     });
     await app.query(scopePolicySql(scope));
 
-    console.log('--- после: политика области, контекст на транзакцию');
-    await measure(app, 'count, WHERE + политика', "SELECT count(*) FROM items WHERE project_id = current_setting('app.project_id')::uuid", pick, true);
-    await measure(app, 'count, БЕЗ WHERE (забыт)', 'SELECT count(*) FROM items', pick, true);
-    await measure(app, 'page 50, БЕЗ WHERE (забыт)', 'SELECT * FROM items ORDER BY id LIMIT 50', pick, true);
-    await measure(app, 'count, БЕЗ контекста', 'SELECT count(*) FROM items', () => '', false);
+    console.log('--- after: the scope policy, context per transaction');
+    await measure(app, 'count, WHERE + policy', "SELECT count(*) FROM items WHERE project_id = current_setting('app.project_id')::uuid", pick, true);
+    await measure(app, 'count, WITHOUT WHERE (forgotten)', 'SELECT count(*) FROM items', pick, true);
+    await measure(app, 'page 50, WITHOUT WHERE (forgotten)', 'SELECT * FROM items ORDER BY id LIMIT 50', pick, true);
+    await measure(app, 'count, WITHOUT context', 'SELECT count(*) FROM items', () => '', false);
   } finally {
     await app.end();
     await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);

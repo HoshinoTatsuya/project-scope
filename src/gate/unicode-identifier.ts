@@ -1,4 +1,4 @@
-/** Тело `U&"…"` без UESCAPE: `\XXXX`, `\+XXXXXX` и `\\` — так, как их раскрывает сервер. */
+/** The body of `U&"…"` without UESCAPE: `\XXXX`, `\+XXXXXX` and `\\` — as the server expands them. */
 export function unicodeIdentifier(body: string): string {
   return body.replace(
     /\\(?:\\|\+([0-9A-Fa-f]{6})|([0-9A-Fa-f]{4}))/g,

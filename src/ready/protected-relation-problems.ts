@@ -7,15 +7,15 @@ import type { RelationFacts } from '../types/relation-facts.type';
 import type { ScopeProblem } from '../types/scope-problem.type';
 
 /**
- * Причины таблицы списка, её секции или наследника: таблица (не представление),
- * колонка области объявленного типа и с детерминированной колацией, RLS и
- * FORCE, политика изоляции совпадает с эталоном, политика сквозного доступа
- * (если есть) — тоже и только на свою роль, других разрешающих политик на
- * роль сессии нет (кроме тех, что не открывают ничего: `USING (false)`,
- * `WITH CHECK (false)`), права TRUNCATE у роли сессии нет.
+ * The reasons of a listed table, its partition or child: a table (not a view),
+ * the scope column of the declared type and with a deterministic collation, RLS and
+ * FORCE, the isolation policy equals the reference, the cross-scope access policy
+ * (if any) too and only for its role, there are no other permissive policies for the
+ * session role (except those that open nothing: `USING (false)`,
+ * `WITH CHECK (false)`), the session role has no TRUNCATE privilege.
  *
- * `canonical` — undefined, если эталон построить не удалось (это уже отказ
- * `undetermined`): тогда выражения не сравниваются, остальное проверяется.
+ * `canonical` is undefined if the reference could not be built (that is already an
+ * `undetermined` refusal): then the expressions are not compared, the rest is checked.
  */
 export function protectedRelationProblems(
   scope: ProjectScope,
@@ -29,31 +29,31 @@ export function protectedRelationProblems(
     problems.push({ code, table: label, detail });
   };
   if (facts.kind !== 'r' && facts.kind !== 'p') {
-    add(SCOPE_PROBLEM.tableMissing, `это не таблица (relkind ${facts.kind}): RLS к нему не применяется`);
+    add(SCOPE_PROBLEM.tableMissing, `this is not a table (relkind ${facts.kind}): RLS does not apply to it`);
     return problems;
   }
   if (facts.column_type !== SCOPE_COLUMN_REGTYPE[scope.columnType]) {
     add(
       SCOPE_PROBLEM.columnMismatch,
       facts.column_type === null
-        ? `нет колонки ${scope.column}`
-        : `колонка ${scope.column} типа ${facts.column_type}, объявлен ${scope.columnType}`,
+        ? `no column ${scope.column}`
+        : `the column ${scope.column} is of type ${facts.column_type}, ${scope.columnType} is declared`,
     );
   }
   if (facts.deterministic === false) {
     add(
       SCOPE_PROBLEM.nondeterministicCollation,
-      `колонка ${scope.column} с недетерминированной колацией: значения, разные для приложения, равны для политики`,
+      `the column ${scope.column} has a nondeterministic collation: values that differ for the application are equal for the policy`,
     );
   }
   if (facts.rls !== true) {
-    add(SCOPE_PROBLEM.rlsDisabled, 'ROW LEVEL SECURITY выключен');
+    add(SCOPE_PROBLEM.rlsDisabled, 'ROW LEVEL SECURITY is off');
   } else if (facts.forced !== true) {
     add(
       facts.owned === true ? SCOPE_PROBLEM.ownerWithoutForce : SCOPE_PROBLEM.rlsNotForced,
       facts.owned === true
-        ? 'роль сессии — владелец таблицы, а FORCE ROW LEVEL SECURITY нет: политики к ней не применяются'
-        : 'нет FORCE ROW LEVEL SECURITY: владелец таблицы политики не проходит',
+        ? 'the session role is the table owner, and there is no FORCE ROW LEVEL SECURITY: the policies do not apply to it'
+        : 'no FORCE ROW LEVEL SECURITY: the table owner does not pass the policies',
     );
   }
   const expression = (
@@ -67,16 +67,16 @@ export function protectedRelationProblems(
       : [`WITH CHECK ${String(policy.with_check)} ≠ ${withCheck}`]),
   ];
   const shape = (policy: PolicyFacts): string[] => [
-    ...(policy.permissive === true ? [] : ['не PERMISSIVE']),
-    ...(policy.command === '*' ? [] : [`команда ${policy.command}, а не ALL`]),
+    ...(policy.permissive === true ? [] : ['not PERMISSIVE']),
+    ...(policy.command === '*' ? [] : [`the command ${policy.command}, not ALL`]),
   ];
   const own = policies.find((policy) => policy.name === scope.policyName);
   if (own === undefined) {
-    add(SCOPE_PROBLEM.policyMissing, `нет политики ${scope.policyName}`);
+    add(SCOPE_PROBLEM.policyMissing, `no policy ${scope.policyName}`);
   } else {
     const differences = [
       ...shape(own),
-      ...(own.applies === true ? [] : ['не действует на роль сессии']),
+      ...(own.applies === true ? [] : ['does not apply to the session role']),
       ...expression(own, canonical?.qual, canonical?.withCheck),
     ];
     if (differences.length > 0) {
@@ -92,14 +92,14 @@ export function protectedRelationProblems(
       ...shape(maintenance),
       ...(maintenance.roles.length === 1 && maintenance.roles[0] === scope.maintenanceRole
         ? []
-        : [`роли ${maintenance.roles.join(', ')}, а не только «${scope.maintenanceRole}»`]),
+        : [`the roles ${maintenance.roles.join(', ')}, not only "${scope.maintenanceRole}"`]),
       ...expression(maintenance, canonical?.maintenanceQual, canonical?.maintenanceWithCheck),
     ];
     if (differences.length > 0) {
       add(SCOPE_PROBLEM.policyMismatch, `${scope.maintenancePolicyName}: ${differences.join('; ')}`);
     }
   }
-  // Разрешающая политика, оба выражения которой ложны (или одно ложно, а другого нет), к OR ничего не прибавляет.
+  // A permissive policy whose both expressions are false (or one is false and the other is absent) adds nothing to OR.
   const grantsNothing = (policy: PolicyFacts): boolean =>
     (policy.qual !== null || policy.with_check !== null) &&
     (policy.qual === null || policy.qual === 'false') &&
@@ -114,14 +114,14 @@ export function protectedRelationProblems(
     ) {
       add(
         SCOPE_PROBLEM.foreignPolicy,
-        `разрешающая политика ${policy.name} (USING ${String(policy.qual)}) действует на роль и расширяет доступ через OR`,
+        `the permissive policy ${policy.name} (USING ${String(policy.qual)}) applies to the role and widens access through OR`,
       );
     }
   }
   if (facts.truncate !== false) {
     add(
       SCOPE_PROBLEM.truncatePrivilege,
-      'у роли сессии есть право TRUNCATE: TRUNCATE политик не проходит и стирает строки всех областей (REVOKE TRUNCATE)',
+      'the session role has the TRUNCATE privilege: TRUNCATE does not pass policies and erases the rows of all scopes (REVOKE TRUNCATE)',
     );
   }
   return problems;

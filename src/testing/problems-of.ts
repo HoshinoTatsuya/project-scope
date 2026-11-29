@@ -6,9 +6,9 @@ import type { ProjectScope } from '../types/project-scope.type';
 import type { ScopeReadyOptions } from '../types/scope-ready-options.type';
 
 /**
- * Ответ `assertScopeReady`: `'ready'` — проверка ЗАВЕРШИЛАСЬ успехом; иначе
- * причины парами [код, таблица], по порядку. Отказ с пустым перечнем — сам по
- * себе ошибка: «отказал, не назвав причин» не должен читаться как «готово».
+ * The answer of `assertScopeReady`: `'ready'` means the check FINISHED with success; otherwise
+ * the reasons as pairs [code, table], in order. A refusal with an empty list is by
+ * itself an error: "refused without naming reasons" must not read as "ready".
  */
 export const problemsOf = async (
   pool: Pool,
@@ -23,7 +23,7 @@ export const problemsOf = async (
       throw error;
     }
     if (error.problems.length === 0) {
-      throw new Error('ScopeNotReadyError без причин');
+      throw new Error('ScopeNotReadyError without reasons');
     }
     return error.problems.map((problem): [string, string | null] => [problem.code, problem.table]).sort();
   }

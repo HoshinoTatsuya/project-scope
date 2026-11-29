@@ -16,14 +16,14 @@ import type { ProjectScope } from '../types/project-scope.type';
 import { withCrossScope } from './with-cross-scope';
 import { withScope } from './with-scope';
 
-const REASON = { reason: 'ночная очистка устаревших строк всех проектов' };
+const REASON = { reason: 'nightly cleanup of outdated rows of all projects' };
 
 const bodies = async (client: PoolClient): Promise<string[]> => {
   const { rows } = await client.query<{ body: string }>('SELECT body FROM items ORDER BY body');
   return rows.map((row) => row.body);
 };
 
-describeDb('сквозной доступ — только отдельной ролью и с причиной [нужен PG_TEST_URL]', () => {
+describeDb('cross-scope access — only with a separate role and a reason [PG_TEST_URL required]', () => {
   let database: ScopeTestDatabase;
   let scope: ProjectScope;
 
@@ -42,7 +42,7 @@ describeDb('сквозной доступ — только отдельной р
     await database?.drop();
   });
 
-  it('под ролью сквозного доступа работа видит все области, причина — в параметре транзакции', async () => {
+  it('under the cross-scope access role the work sees all scopes, the reason is in a transaction parameter', async () => {
     const seen = await withCrossScope(database.maintenanceDb, scope, REASON, async (_tx, client) => {
       const { rows } = await client.query<{ reason: string }>('SELECT current_setting($1, true) AS reason', [
         scope.reasonSetting,
@@ -57,7 +57,7 @@ describeDb('сквозной доступ — только отдельной р
     expect(rows[0]?.reason ?? '').toBe('');
   });
 
-  it('роль приложения получает отказ ДО работы, а не пустое множество', async () => {
+  it('the application role gets a refusal BEFORE the work, not an empty set', async () => {
     let ran = false;
     const error = await rejectionOf(
       withCrossScope(database.appDb, scope, REASON, async () => {
@@ -65,24 +65,24 @@ describeDb('сквозной доступ — только отдельной р
       }),
     );
     expect(error).toBeInstanceOf(CrossScopeRefusedError);
-    expect(String(error)).toContain(`только под «${database.roles.maintenance}»`);
+    expect(String(error)).toContain(`only under "${database.roles.maintenance}"`);
     expect(ran).toBe(false);
   });
 
-  it('роль приложения не может стать ролью сквозного доступа через SET ROLE', async () => {
+  it('the application role cannot become the cross-scope access role through SET ROLE', async () => {
     const error = await rejectionOf(database.app.query(`SET ROLE ${database.roles.maintenance}`));
     expect((error as { code?: string }).code).toBe('42501');
   });
 
-  it('двойник отказов по причине: перевод строки, табуляция и эмодзи — допустимы; ровно 10 видимых знаков — принято', async () => {
-    for (const reason of ['чистка\nстарых строк', 'чистка\tстарых 🚀', '🚀'.repeat(10)]) {
-      expect(await withCrossScope(database.maintenanceDb, scope, { reason }, async () => 'принято')).toBe(
-        'принято',
+  it('the twin of the reason refusals: a line break, a tab and emoji are allowed; exactly 10 visible characters are accepted', async () => {
+    for (const reason of ['cleanup\nof old rows', 'cleanup\tof old 🚀', '🚀'.repeat(10)]) {
+      expect(await withCrossScope(database.maintenanceDb, scope, { reason }, async () => 'accepted')).toBe(
+        'accepted',
       );
     }
   });
 
-  it('без причины, с короткой причиной и у области без роли — отказ до запроса', async () => {
+  it('without a reason, with a short reason and for a scope without a role — a refusal before the query', async () => {
     let acquired = 0;
     const counted = (): void => {
       acquired += 1;
@@ -94,12 +94,12 @@ describeDb('сквозной доступ — только отдельной р
         { reason: '   x   ' },
         { reason: 'x'.repeat(1_001) },
         { reason: `${REASON.reason} \ud800` },
-        // Невидимые знаки длины не дают: пробел нулевой ширины, заполнитель U+3164, BOM.
+        // Invisible characters do not add length: the zero-width space, the filler U+3164, BOM.
         { reason: '\u200b'.repeat(12) },
         { reason: `ab${'\u3164'.repeat(10)}` },
         { reason: `abc${'\ufeff'.repeat(10)}` },
         { reason: `ab${' '.repeat(10)}cd` },
-        // Управляющий символ (ESC перекрасил бы вывод журнала аудита).
+        // A control character (ESC would recolour the output of the audit log).
         { reason: `${REASON.reason} \u001b[2J` },
       ]) {
         expect(
@@ -115,14 +115,14 @@ describeDb('сквозной доступ — только отдельной р
       const error = await rejectionOf(
         withCrossScope(database.maintenanceDb, withoutRole, REASON, async () => 1),
       );
-      expect(String(error)).toContain('нет maintenanceRole');
+      expect(String(error)).toContain('has no maintenanceRole');
       expect(acquired).toBe(0);
     } finally {
       database.maintenance.off('acquire', counted);
     }
   });
 
-  it('сквозной доступ и область не вкладываются друг в друга', async () => {
+  it('cross-scope access and a scope do not nest in each other', async () => {
     const inScope = await rejectionOf(
       withScope(database.appDb, scope, PROJECT.a, () =>
         withCrossScope(database.maintenanceDb, scope, REASON, async (_tx, client) => bodies(client)),
@@ -138,10 +138,10 @@ describeDb('сквозной доступ — только отдельной р
     expect(await bodiesOf(database.admin, 'items')).toEqual(['a.1', 'a.2', 'b.1']);
   });
 
-  it('работа сквозного доступа, задавшая контекст области или подменившая причину, — ScopeConflictError и откат', async () => {
+  it('a cross-scope access work that set the scope context or replaced the reason — ScopeConflictError and a rollback', async () => {
     for (const [setting, value] of [
       [scope.setting, PROJECT.a],
-      [scope.reasonSetting, 'другая причина, не та, что передана'],
+      [scope.reasonSetting, 'another reason, not the one that was passed'],
     ] as const) {
       const error = await rejectionOf(
         withCrossScope(database.maintenanceDb, scope, REASON, async (_tx, client) => {
@@ -154,7 +154,7 @@ describeDb('сквозной доступ — только отдельной р
     expect(await bodiesOf(database.admin, 'items')).toEqual(['a.1', 'a.2', 'b.1']);
   });
 
-  it('контекст области задан в сессии сквозного доступа до вызова — отказ ДО работы', async () => {
+  it('the scope context set in the cross-scope access session before the call — a refusal BEFORE the work', async () => {
     const single = database.pool('maintenance', 1);
     await single.query(`SET app.project_id = '${PROJECT.a}'`);
     let ran = false;
@@ -165,14 +165,14 @@ describeDb('сквозной доступ — только отдельной р
         }),
       );
       expect(error).toBeInstanceOf(CrossScopeRefusedError);
-      expect(String(error)).toContain('сессионный SET');
+      expect(String(error)).toContain('a session SET');
       expect(ran).toBe(false);
     } finally {
       await single.query('RESET app.project_id');
     }
   });
 
-  it('сессионная причина из работы сквозного доступа не достаётся следующему владельцу соединения', async () => {
+  it('a session reason from a cross-scope access work does not go to the next owner of the connection', async () => {
     const single = database.pool('maintenance', 1);
     await withCrossScope(drizzle(single), scope, REASON, (_tx, client) =>
       client.query('SELECT set_config($1, $2, false)', [scope.reasonSetting, REASON.reason]),

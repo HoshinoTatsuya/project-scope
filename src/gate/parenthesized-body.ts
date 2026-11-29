@@ -1,4 +1,4 @@
-/** Содержимое скобок, открытых в начале текста, и остаток после них; несбалансированные — null. */
+/** The content of the parentheses opened at the start of the text and the rest after them; unbalanced — null. */
 export function parenthesizedBody(text: string): { readonly body: string; readonly rest: string } | null {
   if (!text.startsWith('(')) {
     return null;

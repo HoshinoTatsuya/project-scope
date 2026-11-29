@@ -20,34 +20,34 @@ const check = (migrations: string[], first: string = INIT): readonly string[] =>
   ).violations;
 
 /**
- * Код, исполняемый правами владельца, и то, что меняет смысл имён в
- * миграции: каждый случай — история, после которой область A читает или
- * меняет строки B, а гейт по тексту отвечал «чисто». Рядом — легитимный
- * двойник, на котором нарушения быть не должно.
+ * Code executed with owner rights, and what changes the meaning of names in a
+ * migration: each case is a history after which scope A reads or
+ * changes the rows of B, while the gate answered "clean" by the text. Next to it is a legitimate
+ * twin on which there must be no violation.
  */
-describe('migrationScopeViolations: права владельца, EXPLAIN ANALYZE, search_path, права на файлы', () => {
-  it('SECURITY DEFINER с телом BEGIN ATOMIC: таблица области во ВТОРОМ операторе тела — нарушение; двойник без неё — чисто, и тело не читается операторами миграции', () => {
+describe('migrationScopeViolations: owner rights, EXPLAIN ANALYZE, search_path, file privileges', () => {
+  it('SECURITY DEFINER with a BEGIN ATOMIC body: a scope table in the SECOND statement of the body is a violation; the twin without it is clean, and the body is not read as migration statements', () => {
     const definer = (body: string): string =>
       `CREATE FUNCTION counted() RETURNS bigint LANGUAGE sql SECURITY DEFINER\nBEGIN ATOMIC\n  SELECT 1;\n  ${body};\nEND;`;
     expect(check([definer('SELECT count(*) FROM items')])).toEqual([
-      '0001_m.sql: функция SECURITY DEFINER над таблицей области — исполняется правами владельца, который политик не проходит',
+      '0001_m.sql: a SECURITY DEFINER function over a scope table — it runs with the rights of the owner, who does not pass the policies',
     ]);
     expect(check([definer('SELECT count(*) FROM pg_class')])).toEqual([]);
   });
 
-  it('SECURITY DEFINER, который зовёт функцию над таблицей области (в любом порядке создания), — нарушение; двойник без таблицы области — чисто', () => {
+  it('SECURITY DEFINER that calls a function over a scope table (in any order of creation) is a violation; the twin without a scope table is clean', () => {
     const inner =
       "CREATE FUNCTION inner_bodies() RETURNS SETOF text LANGUAGE sql AS 'SELECT body FROM items';";
     const outer =
       'CREATE FUNCTION outer_bodies() RETURNS SETOF text LANGUAGE sql SECURITY DEFINER AS $$ SELECT * FROM inner_bodies() $$;';
     const expected = [
-      '0002_m.sql: функция SECURITY DEFINER outer_bodies через inner_bodies касается таблицы области — исполняется правами владельца, который политик не проходит',
+      '0002_m.sql: SECURITY DEFINER function outer_bodies touches a scope table through inner_bodies — it runs with the rights of the owner, who does not pass the policies',
     ];
     expect(check([inner, outer])).toEqual(expected);
     expect(
       check(['CREATE FUNCTION placeholder() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;', outer, inner]),
     ).toEqual(expected);
-    // Триггерная функция с правами владельца на ДРУГОЙ таблице зовёт чистку таблицы области.
+    // A trigger function with owner rights on ANOTHER table calls a cleanup of a scope table.
     expect(
       check([
         'CREATE TABLE notes (id int);',
@@ -56,7 +56,7 @@ describe('migrationScopeViolations: права владельца, EXPLAIN ANALY
         'CREATE TRIGGER t AFTER INSERT ON notes FOR EACH ROW EXECUTE FUNCTION wipe();',
       ]),
     ).toEqual([
-      '0002_m.sql: функция SECURITY DEFINER wipe через purge_all касается таблицы области — исполняется правами владельца, который политик не проходит',
+      '0002_m.sql: SECURITY DEFINER function wipe touches a scope table through purge_all — it runs with the rights of the owner, who does not pass the policies',
     ]);
     expect(
       check([
@@ -66,18 +66,18 @@ describe('migrationScopeViolations: права владельца, EXPLAIN ANALY
     ).toEqual([]);
   });
 
-  it('SECURITY DEFINER с динамическим SQL или на языке, тело которого не читается, — нарушение (не определить = отказ); снятый позже — чисто', () => {
+  it('SECURITY DEFINER with dynamic SQL or in a language whose body is not read is a violation (cannot determine = a refusal); one removed later is clean', () => {
     expect(
       check([
         "CREATE FUNCTION g() RETURNS SETOF text LANGUAGE plpgsql SECURITY DEFINER AS $$BEGIN RETURN QUERY EXECUTE 'SELECT body FROM ' || 'it' || 'ems'; END$$;",
       ]),
     ).toEqual([
-      '0001_m.sql: функция SECURITY DEFINER g — динамический SQL или тело на языке, которое гейт не читает: касается ли она таблиц области, не определить',
+      '0001_m.sql: SECURITY DEFINER function g — dynamic SQL or a body in a language the gate does not read: whether it touches the scope tables cannot be determined',
     ]);
     expect(
       check(["CREATE FUNCTION native() RETURNS int LANGUAGE c SECURITY DEFINER AS 'scope_ext', 'native';"]),
     ).toEqual([
-      '0001_m.sql: функция SECURITY DEFINER native — динамический SQL или тело на языке, которое гейт не читает: касается ли она таблиц области, не определить',
+      '0001_m.sql: SECURITY DEFINER function native — dynamic SQL or a body in a language the gate does not read: whether it touches the scope tables cannot be determined',
     ]);
     expect(
       check([
@@ -93,9 +93,9 @@ describe('migrationScopeViolations: права владельца, EXPLAIN ANALY
     ).toEqual([]);
   });
 
-  it('ALTER FUNCTION … OWNER TO: функции вне миграций или с правами владельца над областью — нарушение; функции с правами вызывающего — чисто', () => {
+  it('ALTER FUNCTION … OWNER TO: functions outside the migrations or with owner rights over the scope are a violation; functions with the caller rights are clean', () => {
     expect(check(['ALTER FUNCTION unknown_fn(int) OWNER TO postgres;'])).toEqual([
-      '0001_m.sql: ALTER FUNCTION unknown_fn OWNER TO — функция создана не в этих миграциях: исполняется ли она правами владельца над данными области, не определить',
+      '0001_m.sql: ALTER FUNCTION unknown_fn OWNER TO — the function was not created in these migrations: whether it runs with owner rights over scope data cannot be determined',
     ]);
     expect(
       check([
@@ -110,17 +110,17 @@ describe('migrationScopeViolations: права владельца, EXPLAIN ANALY
         'ALTER FUNCTION outer_bodies() OWNER TO postgres;',
       ]),
     ).toEqual([
-      '0003_m.sql: ALTER FUNCTION outer_bodies OWNER TO — функция SECURITY DEFINER касается таблицы области: новый владелец решает, проходит ли она политики',
-      '0002_m.sql: функция SECURITY DEFINER outer_bodies через bodies касается таблицы области — исполняется правами владельца, который политик не проходит',
+      '0003_m.sql: ALTER FUNCTION outer_bodies OWNER TO — a SECURITY DEFINER function touches a scope table: the new owner decides whether it passes the policies',
+      '0002_m.sql: SECURITY DEFINER function outer_bodies touches a scope table through bodies — it runs with the rights of the owner, who does not pass the policies',
     ]);
   });
 
-  it('EXPLAIN ANALYZE исполняет оператор: материализованное представление и CREATE TABLE … AS под ним — нарушения; EXPLAIN без ANALYZE — чисто', () => {
+  it('EXPLAIN ANALYZE executes the statement: a materialized view and CREATE TABLE … AS under it are violations; EXPLAIN without ANALYZE is clean', () => {
     expect(check(['EXPLAIN ANALYZE CREATE MATERIALIZED VIEW mv AS SELECT * FROM items;'])).toEqual([
-      '0001_m.sql: материализованное представление mv над данными области — у него нет RLS, REFRESH сохраняет строки, видимые обновившему, для всех',
+      '0001_m.sql: the materialized view mv over scope data — it has no RLS, REFRESH stores the rows visible to whoever refreshed it, for everyone',
     ]);
     expect(check(['EXPLAIN (ANALYZE, BUFFERS) CREATE TABLE items_copy AS SELECT * FROM items;'])).toEqual([
-      '0001_m.sql: CREATE TABLE items_copy не разобран (AS, LIKE, OF) — есть ли колонка project_id, не определить; внесите таблицу в список области или в notScoped с причиной',
+      '0001_m.sql: CREATE TABLE items_copy is not parsed (AS, LIKE, OF) — whether it has the column project_id cannot be determined; add the table to the scope list or to notScoped with a reason',
     ]);
     expect(
       check(['EXPLAIN (ANALYZE TRUE) CREATE MATERIALIZED VIEW mv AS SELECT * FROM items;']),
@@ -134,9 +134,9 @@ describe('migrationScopeViolations: права владельца, EXPLAIN ANALY
     ).toEqual([]);
   });
 
-  it('search_path, уводящий имена без схемы в другую схему, — нарушение; путь к public и сброс — чисто', () => {
+  it('a search_path that moves names without a schema into another schema is a violation; a path to public and a reset are clean', () => {
     const moved =
-      '0001_m.sql: search_path без public первым — имена без схемы сервер разрешает не в public, а гейт читает их как public; пишите схему явно';
+      '0001_m.sql: search_path without public first — the server resolves names without a schema not in public, while the gate reads them as public; write the schema explicitly';
     expect(check(['CREATE SCHEMA shadow;', 'SET search_path TO shadow;', INIT], 'SELECT 1;')).toEqual([
       moved.replace('0001', '0002'),
     ]);
@@ -154,9 +154,9 @@ describe('migrationScopeViolations: права владельца, EXPLAIN ANALY
     ).toEqual([]);
   });
 
-  it('GRANT EXECUTE на функции чтения файлов сервера — нарушение; на свою функцию — чисто', () => {
+  it('GRANT EXECUTE on server file reading functions is a violation; on an own function it is clean', () => {
     const file = (name: string): string =>
-      `0001_m.sql: GRANT EXECUTE ON ${name} — функция чтения файлов сервера читает файлы таблиц мимо RLS`;
+      `0001_m.sql: GRANT EXECUTE ON ${name} — a server file reading function reads table files past RLS`;
     expect(check(['GRANT EXECUTE ON FUNCTION pg_read_binary_file(text) TO app;'])).toEqual([
       file('pg_read_binary_file'),
     ]);
@@ -175,10 +175,10 @@ describe('migrationScopeViolations: права владельца, EXPLAIN ANALY
     ).toEqual([]);
   });
 
-  it('CREATEROLE — нарушение (ниже Postgres 16 выдаёт членство в любой роли); NOCREATEROLE — чисто', () => {
+  it('CREATEROLE is a violation (below Postgres 16 it grants membership in any role); NOCREATEROLE is clean', () => {
     expect(check(['CREATE ROLE admins NOLOGIN CREATEROLE;', 'ALTER ROLE app WITH CREATEROLE;'])).toEqual([
-      '0001_m.sql: роль с CREATEROLE — ниже Postgres 16 выдаёт себе членство в любой роли без суперправ (в том числе в роль сквозного доступа)',
-      '0002_m.sql: роль с CREATEROLE — ниже Postgres 16 выдаёт себе членство в любой роли без суперправ (в том числе в роль сквозного доступа)',
+      '0001_m.sql: a role with CREATEROLE — below Postgres 16 it grants itself membership in any role without superuser rights (including the cross-scope access role)',
+      '0002_m.sql: a role with CREATEROLE — below Postgres 16 it grants itself membership in any role without superuser rights (including the cross-scope access role)',
     ]);
     expect(check(['CREATE ROLE readers NOLOGIN NOCREATEROLE;'])).toEqual([]);
   });

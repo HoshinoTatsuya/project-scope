@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Матрица потребителей: собранный пакет (npm pack) ставится в одноразовые
-# проекты с разными настройками модулей. В каждом политики `scopePgPolicies`
-# передаются СОБСТВЕННОМУ `pgTable` drizzle потребителя, а `withScope` получает
-# его базу и отдаёт работе транзакцию, в которой `tx.select().from(таблица)`
-# компилируется (тип транзакции — из базы потребителя, а не класс drizzle из
-# деклараций пакета: два файла деклараций одной установки дали бы TS2345 под
-# ts-jest при зелёном tsc). Гейт покрытия опознаёт таблицу drizzle потребителя.
+# The consumer matrix: the built package (npm pack) is installed into throwaway
+# projects with different module settings. In each one the `scopePgPolicies` policies
+# are passed to the consumer's OWN drizzle `pgTable`, and `withScope` receives
+# its database and gives the work a transaction in which `tx.select().from(table)`
+# compiles (the transaction type comes from the consumer's database, not from the drizzle class of
+# the package declarations: two declaration files of one installation would give TS2345 under
+# ts-jest with a green tsc). The coverage gate recognises the consumer's drizzle table.
 #
-# Запуск: scripts/consumer-matrix.sh. Каталоги — из mkdtemp, удаляются в конце.
+# Run: scripts/consumer-matrix.sh. The directories come from mkdtemp and are removed at the end.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/project-scope-consumers-XXXXXX")"
@@ -32,8 +32,8 @@ import { scopePgPolicies } from '@hoshinotatsuya/project-scope/drizzle';
 import { evaluateScopeCoverage } from '@hoshinotatsuya/project-scope/gate';
 import type { scopeCoverageGate } from '@hoshinotatsuya/project-scope/gate/jest';
 
-// skipLibCheck прячет ошибки в декларациях пакета, а нерезолвящийся импорт в них
-// молча становится any. Утверждение ниже не компилируется, если экспорт стал any.
+// skipLibCheck hides errors in the package declarations, and an unresolved import in them
+// silently becomes any. The assertion below does not compile if the export became any.
 type IsAny<T> = 0 extends 1 & T ? true : false;
 type NotAny<T> = IsAny<T> extends true ? never : true;
 export const typed: [
@@ -54,18 +54,18 @@ export const problem: string = SCOPE_PROBLEM.superuser;
 export const listItems = (db: NodePgDatabase & { \$client: Pool }, projectId: string) =>
   withScope(db, scope, projectId, (tx) => tx.select().from(items));
 export const cleanup = (db: NodePgDatabase & { \$client: Pool }) =>
-  withCrossScope(db, scope, { reason: 'очистка всех проектов' }, (tx) => tx.delete(items));
+  withCrossScope(db, scope, { reason: 'cleanup of all projects' }, (tx) => tx.delete(items));
 export const coverage = () => evaluateScopeCoverage({ scope, schema: { items }, migrations: [] });
 "
 
 SPEC_TS="import { scopeCoverageGate } from '@hoshinotatsuya/project-scope/gate/jest';
 import { coverage } from './consumer';
 
-it('таблица drizzle потребителя опознаётся гейтом пакета', () => {
+it('the consumer drizzle table is recognised by the package gate', () => {
   expect(coverage().scopedInSchema).toEqual(['items']);
 });
 
-it('обвязка гейта для jest грузится в jest потребителя', () => {
+it('the gate harness for jest loads in the consumer jest', () => {
   expect(typeof scopeCoverageGate).toBe('function');
 });
 "
@@ -117,7 +117,7 @@ JSON
 }
 JSON
   printf '%s' "${CONSUMER_TS}" >"${dir}/src/consumer.ts"
-  # ESM с nodenext требует расширение в относительном импорте; CJS-раннер jest — без него.
+  # ESM with nodenext requires an extension in a relative import; the CJS jest runner does not.
   if [[ "${type}" == "module" && "${resolution}" == "nodenext" ]]; then
     printf '%s' "${SPEC_TS}" | sed "s#'./consumer'#'./consumer.js'#" >"${dir}/src/consumer.spec.ts"
   else
@@ -132,30 +132,30 @@ module.exports = {
 };
 JS
   (cd "${dir}" && pnpm install --prefer-offline --silent >"${dir}/install.log" 2>&1) || {
-    echo "${label}: установка не прошла"; tail -5 "${dir}/install.log"; failures=$((failures + 1)); return
+    echo "${label}: install failed"; tail -5 "${dir}/install.log"; failures=$((failures + 1)); return
   }
   if (cd "${dir}" && node_modules/.bin/tsc -p tsconfig.json >"${dir}/tsc.log" 2>&1); then
-    echo "${label}: tsc — зелёный"
+    echo "${label}: tsc is green"
   else
-    echo "${label}: tsc — КРАСНЫЙ"; head -5 "${dir}/tsc.log"; failures=$((failures + 1))
+    echo "${label}: tsc is RED"; head -5 "${dir}/tsc.log"; failures=$((failures + 1))
   fi
-  # Рантайм того же условия, которое выбирают декларации: import для ESM-проекта, require — для CJS.
-  # Вход ./gate грузится и вне jest (сервис, CLI, vitest); обвязка для jest — ./gate/jest, её рантайм
-  # проверяет спека потребителя.
+  # The runtime of the same condition that the declarations choose: import for an ESM project, require for CJS.
+  # The ./gate entry also loads outside jest (a service, a CLI, vitest); the harness for jest is ./gate/jest, its runtime
+  # is checked by the consumer spec.
   local runtime='const o = require("@hoshinotatsuya/project-scope"); const d = require("@hoshinotatsuya/project-scope/drizzle"); const g = require("@hoshinotatsuya/project-scope/gate"); if (typeof o.withScope !== "function" || typeof d.scopePgPolicies !== "function" || typeof g.evaluateScopeCoverage !== "function") process.exit(1);'
   if [[ "${type}" == "module" ]]; then
     runtime='const o = await import("@hoshinotatsuya/project-scope"); const d = await import("@hoshinotatsuya/project-scope/drizzle"); const g = await import("@hoshinotatsuya/project-scope/gate"); if (typeof o.withScope !== "function" || typeof d.scopePgPolicies !== "function" || typeof g.evaluateScopeCoverage !== "function") process.exit(1);'
   fi
   if (cd "${dir}" && node --input-type="$([[ "${type}" == "module" ]] && echo module || echo commonjs)" -e "${runtime}" >"${dir}/runtime.log" 2>&1); then
-    echo "${label}: рантайм входов — зелёный"
+    echo "${label}: entry runtime is green"
   else
-    echo "${label}: рантайм входов — КРАСНЫЙ"; head -5 "${dir}/runtime.log"; failures=$((failures + 1))
+    echo "${label}: entry runtime is RED"; head -5 "${dir}/runtime.log"; failures=$((failures + 1))
   fi
   if [[ "${jest}" == "jest" ]]; then
     if (cd "${dir}" && node_modules/.bin/jest --maxWorkers=2 >"${dir}/jest.log" 2>&1); then
-      echo "${label}: ts-jest — зелёный ($(grep -E '^Tests:' "${dir}/jest.log"))"
+      echo "${label}: ts-jest is green ($(grep -E '^Tests:' "${dir}/jest.log"))"
     else
-      echo "${label}: ts-jest — КРАСНЫЙ"; grep -E 'TS[0-9]+|Tests:' "${dir}/jest.log" | head -5; failures=$((failures + 1))
+      echo "${label}: ts-jest is RED"; grep -E 'TS[0-9]+|Tests:' "${dir}/jest.log" | head -5; failures=$((failures + 1))
     fi
   fi
 }
@@ -165,11 +165,11 @@ run_case node16 node16 node16 commonjs jest
 run_case nodenext nodenext nodenext commonjs jest
 run_case bundler-esm esnext bundler module tsc-only
 run_case nodenext-esm nodenext nodenext module tsc-only
-# Прежние линии pg-runtime (0.7, 0.8) на npmjs.com не публиковались: их совместимость проверена
-# до публикации и в публичном CI не повторяется — ставить нечего.
+# The earlier pg-runtime lines (0.7, 0.8) were not published on npmjs.com: their compatibility was checked
+# before publication and is not repeated in the public CI — there is nothing to install.
 
 if [[ "${failures}" -gt 0 ]]; then
-  echo "матрица потребителей: красных ${failures}"
+  echo "consumer matrix: ${failures} red"
   exit 1
 fi
-echo "матрица потребителей: все зелёные"
+echo "consumer matrix: all green"

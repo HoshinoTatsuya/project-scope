@@ -1,21 +1,21 @@
 import type { ScopeColumnType } from './scope-column-type.type';
 
 /**
- * Проверенное и замороженное описание области (`defineProjectScope`). Тип
- * колонки — параметр типа: по нему `withScope` принимает значение области
- * (`ScopeId`) — число для uuid-области отвергают типы, а не только рантайм.
+ * The checked and frozen scope description (`defineProjectScope`). The column
+ * type is a type parameter: by it `withScope` accepts the scope value
+ * (`ScopeId`) — a number for a uuid scope is rejected by the types, not only by the runtime.
  */
 export interface ProjectScope<C extends ScopeColumnType = ScopeColumnType> {
   readonly setting: string;
   readonly column: string;
   readonly columnType: C;
-  /** Имена без схемы public: `items`, `audit.events`. */
+  /** Names without the public schema: `items`, `audit.events`. */
   readonly tables: readonly string[];
   readonly maintenanceRole: string | null;
-  /** Политика изоляции на каждой таблице. */
+  /** The isolation policy on each table. */
   readonly policyName: string;
-  /** Политика роли сквозного доступа (если роль задана). */
+  /** The policy of the cross-scope access role (if the role is set). */
   readonly maintenancePolicyName: string;
-  /** Параметр транзакции с причиной сквозного доступа — для триггеров аудита. */
+  /** The transaction parameter with the cross-scope access reason — for audit triggers. */
   readonly reasonSetting: string;
 }

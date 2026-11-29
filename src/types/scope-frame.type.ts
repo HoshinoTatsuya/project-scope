@@ -1,10 +1,10 @@
-/** Открытая работа области: по ней вложенный вызов узнаёт, в какой области он исполняется. */
+/** An open scope work: by it a nested call learns in which scope it runs. */
 export interface ScopeFrame {
-  /** Пул, на соединении которого идёт транзакция. */
+  /** The pool on whose connection the transaction runs. */
   readonly pool: unknown;
   readonly setting: string;
-  /** Значение области; null — сквозной доступ. */
+  /** The scope value; null means cross-scope access. */
   readonly value: string | null;
-  /** Ложь после конца транзакции: продолжения, запланированные из работы, рамкой больше не связаны. */
+  /** False after the end of the transaction: continuations scheduled from the work are no longer bound to the frame. */
   active: boolean;
 }

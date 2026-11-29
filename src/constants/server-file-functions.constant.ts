@@ -1,9 +1,9 @@
 import { deepFreeze } from '../deep-freeze';
 
 /**
- * Функции `pg_catalog`, которые читают файлы сервера (в том числе файлы данных
- * таблиц — по относительному пути) мимо RLS. По умолчанию EXECUTE на них нет
- * ни у кого, кроме суперпользователя; выданный роли приложения — эскалация.
+ * `pg_catalog` functions that read server files (including the data files of
+ * tables — by a relative path) past RLS. By default nobody but the superuser has EXECUTE on them;
+ * one granted to the application role is an escalation.
  */
 export const SERVER_FILE_FUNCTIONS = [
   'pg_read_file',

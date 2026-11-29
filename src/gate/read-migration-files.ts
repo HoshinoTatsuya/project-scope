@@ -9,23 +9,23 @@ import { orderedMigrations } from './ordered-migrations';
 import { upSection } from './up-section';
 
 /**
- * Миграции каталога — ровно те и в том порядке, что применит инструмент
- * раскладки (`MIGRATION_LAYOUT`, правила — в `orderedMigrations`): drizzle —
- * по `meta/_journal.json`, Flyway — дерево по версии, golang-migrate —
- * `*.up.*` верхнего уровня по номеру, dbmate — секция `-- migrate:up` файлов
- * верхнего уровня по имени. Раскладка не угадывается: есть журнал drizzle —
- * она, иначе без `layout` — исключение, а не сортировка строк (она ставит
- * `V10__` раньше `V2__`). Другая раскладка — готовый список `MigrationFile[]`
- * в порядке применения. Каталога нет — исключение, а не «миграций ноль».
+ * The migrations of a directory — exactly those and in the order that the layout tool
+ * applies (`MIGRATION_LAYOUT`, the rules are in `orderedMigrations`): drizzle —
+ * by `meta/_journal.json`, Flyway — the tree by version, golang-migrate —
+ * the top-level `*.up.*` by number, dbmate — the `-- migrate:up` section of the
+ * top-level files by name. The layout is not guessed: if there is a drizzle journal it is
+ * drizzle, otherwise without `layout` it is an exception, not a string sort (that puts
+ * `V10__` before `V2__`). Another layout is a ready list `MigrationFile[]`
+ * in the order of application. No directory is an exception, not "zero migrations".
  */
 export function readMigrationFiles(dir: string, layout?: MigrationLayout): MigrationFile[] {
-  // Каталога нет — ENOENT сразу, а не «раскладка не определена».
+  // No directory gives ENOENT right away, not "the layout is not determined".
   statSync(dir);
   const effective =
     layout ?? (existsSync(join(dir, 'meta', '_journal.json')) ? MIGRATION_LAYOUT.drizzle : undefined);
   if (effective === undefined || !Object.values<string>(MIGRATION_LAYOUT).includes(effective)) {
     throw new Error(
-      `readMigrationFiles: раскладка ${dir} не определена — нет meta/_journal.json drizzle; укажите layout (${Object.values(MIGRATION_LAYOUT).join(' | ')}) или передайте список MigrationFile[]`,
+      `readMigrationFiles: the layout of ${dir} is not determined — there is no drizzle meta/_journal.json; set layout (${Object.values(MIGRATION_LAYOUT).join(' | ')}) or pass a MigrationFile[] list`,
     );
   }
   const recursive = effective === MIGRATION_LAYOUT.flyway || effective === MIGRATION_LAYOUT.drizzle;

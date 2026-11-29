@@ -4,10 +4,10 @@ import type { SharedCascadeFacts } from '../types/shared-cascade-facts.type';
 import { reachableRolesSql } from './reachable-roles-sql';
 
 /**
- * Внешние ключи из отношений `oids` на ОБЩИЕ таблицы (вне `oids`) с каскадом
- * (`CASCADE`, `SET NULL`, `SET DEFAULT`), когда роль, в которую сессия может
- * войти, вправе удалить или изменить строку общей таблицы: из работы области A
- * такое удаление меняет строки всех областей, а каскад идёт мимо RLS.
+ * Foreign keys from the relations `oids` to SHARED tables (outside `oids`) with a cascade
+ * (`CASCADE`, `SET NULL`, `SET DEFAULT`), when a role the session can switch
+ * to may delete or change a row of the shared table: from the work of scope A
+ * such a deletion changes the rows of all scopes, and the cascade goes past RLS.
  */
 export async function sharedCascadeFacts(
   client: PoolClient,

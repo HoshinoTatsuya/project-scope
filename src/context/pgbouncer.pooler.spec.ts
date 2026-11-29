@@ -22,12 +22,12 @@ const describePooler = POOLER_URL ? describe : describe.skip;
 const OPTIONS = { transactionPooler: true } as const;
 
 /**
- * Настоящий PgBouncer в transaction mode, одно серверное соединение на базу и
- * роль: все клиенты по очереди делят ОДНО соединение сервера (`pg_backend_pid`
- * одинаков), и сессионное состояние одного достаётся следующему.
+ * A real PgBouncer in transaction mode, one server connection per database and
+ * role: all clients share ONE server connection in turn (`pg_backend_pid`
+ * is the same), and the session state of one goes to the next.
  */
 describePooler(
-  'withScope и assertScopeReady через PgBouncer в transaction mode [нужен PG_POOLER_URL]',
+  'withScope and assertScopeReady through PgBouncer in transaction mode [PG_POOLER_URL required]',
   () => {
     let database: ScopeTestDatabase;
     let scope: ProjectScope;
@@ -69,7 +69,7 @@ describePooler(
       await database?.drop();
     });
 
-    it('соседи по одному серверному соединению: каждая область видит только своё, запрос без контекста — ничего', async () => {
+    it('neighbours on one server connection: each scope sees only its own, a query without context sees nothing', async () => {
       const first = drizzle(pooled());
       const second = pooled();
       const seen = [
@@ -82,7 +82,7 @@ describePooler(
       expect(seen.map((entry) => entry.rows)).toEqual([['a.1', 'a.2'], [], ['b.1'], []]);
     });
 
-    it('set_config(…, false) в работе: параметром и литералом — отказ pg-runtime до отправки; в обход фильтра (EXECUTE в DO) — сосед по серверному соединению контекста не видит', async () => {
+    it('set_config(…, false) in the work: as a parameter and as a literal — a pg-runtime refusal before sending; bypassing the filter (EXECUTE in DO) — the neighbour on the server connection does not see the context', async () => {
       const worker = drizzle(pooled());
       const neighbour = pooled();
       for (const [text, values] of [
@@ -111,11 +111,11 @@ describePooler(
       expect((await read(neighbour)).rows).toEqual([]);
     });
 
-    it('сессионная причина из работы сквозного доступа (set_config в обход фильтра) не достаётся соседу по серверному соединению', async () => {
-      const reason = 'ночная очистка устаревших строк всех проектов';
+    it('a session reason from a cross-scope access work (set_config bypassing the filter) does not go to the neighbour on the server connection', async () => {
+      const reason = 'nightly cleanup of outdated rows of all projects';
       const worker = drizzle(pooled('maintenance'));
       const neighbour = pooled('maintenance');
-      // Сессионное значение, равное причине: сверка к концу работы его не отличает — снимает только сброс.
+      // A session value equal to the reason: the check at the end of the work does not tell it apart — only the reset removes it.
       await withCrossScope(
         worker,
         scope,
@@ -130,11 +130,11 @@ describePooler(
       expect(rows[0]?.reason ?? '').toBe('');
     });
 
-    it('assertScopeReady через пулер — готово', async () => {
+    it('assertScopeReady through the pooler — ready', async () => {
       expect(await problemsOf(pooled(), scope)).toBe('ready');
     });
 
-    it('временная таблица: ON COMMIT DROP не доживает до соседа; без него — отказ pg-runtime: текстом до отправки, в обход фильтра — сверкой состояния', async () => {
+    it('a temporary table: ON COMMIT DROP does not live until the neighbour; without it — a pg-runtime refusal: by text before sending, bypassing the filter — by the state check', async () => {
       const worker = drizzle(pooled());
       const neighbour = pooled();
       const visible = async (): Promise<string | null> =>
@@ -174,7 +174,7 @@ describePooler(
           OPTIONS,
         ),
       );
-      // Сверка после транзакции: временная таблица — утечка; работа зафиксирована, таблицу видит сосед.
+      // The check after the transaction: a temporary table is a leak; the work is committed, the neighbour sees the table.
       expect(executed).toBeInstanceOf(SessionStateLeakError);
       expect((executed as SessionStateLeakError).committed).toBe(true);
       expect(await visible()).not.toBeNull();

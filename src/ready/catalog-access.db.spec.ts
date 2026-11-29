@@ -19,13 +19,13 @@ import type { ScopeColumnType } from '../types/scope-column-type.type';
 import { assertScopeReady } from './assert-scope-ready';
 
 /**
- * Все пути, которыми роль сессии добирается до данных области мимо политик:
- * предок по наследованию, права на колонки, роль без INHERIT, REPLICATION,
- * EXECUTE на функции чтения файлов, каскад из общей таблицы. У каждого
- * детектора рядом — легитимный двойник, на котором отказа быть не должно.
- * Всё — под ролью приложения без суперправ и BYPASSRLS.
+ * All the paths by which the session role reaches the scope data past the policies:
+ * an inheritance ancestor, column privileges, a role without INHERIT, REPLICATION,
+ * EXECUTE on functions that read files, a cascade from a shared table. Next to each
+ * detector is a legitimate twin on which there must be no refusal.
+ * Everything runs under the application role without superuser rights and BYPASSRLS.
  */
-describeDb('assertScopeReady: пути доступа к данным области [нужен PG_TEST_URL]', () => {
+describeDb('assertScopeReady: paths of access to the scope data [PG_TEST_URL required]', () => {
   let database: ScopeTestDatabase;
 
   beforeAll(async () => {
@@ -51,7 +51,7 @@ describeDb('assertScopeReady: пути доступа к данным облас
       maintenanceRole: database.roles.maintenance,
     });
 
-  it('предок по наследованию без колонки области — inheritance-ancestor; без прав на него — готово', async () => {
+  it('an inheritance ancestor without the scope column — inheritance-ancestor; without privileges on it — ready', async () => {
     const scope = scopeOf(['documents']);
     await database.app.query(`
       CREATE TABLE entity (id serial, title text);
@@ -62,7 +62,7 @@ describeDb('assertScopeReady: пути доступа к данным облас
       `INSERT INTO documents (title, project_id, body) VALUES ('A', $1, 'fa'), ('B', $2, 'fb')`,
       [PROJECT.a, PROJECT.b],
     );
-    // Обход настоящий: через предка область A видит строку B.
+    // The bypass is real: through the ancestor scope A sees a row of B.
     expect(
       await withScope(database.appDb, scope, PROJECT.a, async (_tx, client) =>
         (await client.query<{ title: string }>('SELECT title FROM entity ORDER BY title')).rows.map(
@@ -75,7 +75,7 @@ describeDb('assertScopeReady: пути доступа к данным облас
     expect(await problemsOf(database.app, scope)).toBe('ready');
   });
 
-  it('права на колонки — тоже доступ: материализованное представление и таблица вне списка с GRANT SELECT (колонка)', async () => {
+  it('column privileges are access too: a materialized view and a table outside the list with GRANT SELECT (column)', async () => {
     const scope = scopeOf();
     await createScopeTables(database, scope);
     await database.admin.query(`
@@ -98,7 +98,7 @@ describeDb('assertScopeReady: пути доступа к данным облас
     }
   });
 
-  it('роль без INHERIT: права роли, в которую она входит (SET ROLE), — её права; членство без прав — готово', async () => {
+  it('a role without INHERIT: the privileges of a role it switches to (SET ROLE) are its privileges; a membership without privileges — ready', async () => {
     const scope = scopeOf();
     await createScopeTables(database, scope);
     const viewer = await database.extraRole('noinherit', 'NOINHERIT');
@@ -111,7 +111,7 @@ describeDb('assertScopeReady: пути доступа к данным облас
     expect(await problemsOf(viewer.pool, scope)).toEqual([[SCOPE_PROBLEM.truncatePrivilege, 'items']]);
   });
 
-  it('REPLICATION у роли или у роли, в которую она входит, — escalation; NOREPLICATION — готово', async () => {
+  it('REPLICATION of a role or of a role it is a member of — escalation; NOREPLICATION — ready', async () => {
     const scope = scopeOf();
     await createScopeTables(database, scope);
     const plain = await database.extraRole('norepl', 'NOREPLICATION');
@@ -124,7 +124,7 @@ describeDb('assertScopeReady: пути доступа к данным облас
     expect(await problemsOf(member.pool, scope)).toEqual([[SCOPE_PROBLEM.escalation, null]]);
   });
 
-  it('EXECUTE на функцию чтения файлов сервера — escalation (файл таблицы читается по относительному пути); на постороннюю функцию — готово', async () => {
+  it('EXECUTE on a server file reading function — escalation (a table file is read by a relative path); on an unrelated function — ready', async () => {
     const scope = scopeOf();
     await createScopeTables(database, scope);
     const reader = await database.extraRole('filereader');
@@ -152,7 +152,7 @@ describeDb('assertScopeReady: пути доступа к данным облас
     expect(await problemsOf(reader.pool, scope)).toEqual([[SCOPE_PROBLEM.escalation, null]]);
   });
 
-  it('каскад из общей таблицы, которую роль может менять, — foreign-key-across-scopes; общая только для чтения или без каскада — готово', async () => {
+  it('a cascade from a shared table that the role can change — foreign-key-across-scopes; a read-only shared table or one without a cascade — ready', async () => {
     const scope = scopeOf(['docs']);
     await database.admin.query(`
       CREATE TABLE shared_users (id int PRIMARY KEY);
@@ -173,7 +173,7 @@ describeDb('assertScopeReady: пути доступа к данным облас
         `INSERT INTO docs (project_id, body, author_id) VALUES ($1, 'doc A', 1), ($2, 'doc B', 1)`,
         [PROJECT.a, PROJECT.b],
       );
-      // Обход настоящий: удаление общей строки из работы области A удаляет документ B.
+      // The bypass is real: deleting a shared row from the work of scope A deletes a document of B.
       await withScope(database.appDb, scope, PROJECT.a, (_tx, client) =>
         client.query('DELETE FROM users WHERE id = 1'),
       );
@@ -186,7 +186,7 @@ describeDb('assertScopeReady: пути доступа к данным облас
     }
   });
 
-  it('представление без security_invoker: владелец — роль сессии — готово (изоляция держится); владелец — другая роль — отказ', async () => {
+  it('a view without security_invoker: the owner is the session role — ready (the isolation holds); the owner is another role — a refusal', async () => {
     const scope = scopeOf();
     await createScopeTables(database, scope);
     await database.app.query('CREATE VIEW own_v AS SELECT project_id, body FROM items');
@@ -206,7 +206,7 @@ describeDb('assertScopeReady: пути доступа к данным облас
     }
   });
 
-  it('колонка varchar(n) и имена в смешанном регистре (Prisma) — готово и изоляция работает; text при varchar в описании — column-mismatch', async () => {
+  it('a varchar(n) column and names in mixed case (Prisma) — ready and the isolation works; text with varchar in the description — column-mismatch', async () => {
     const varchar = scopeOf(['tv'], SCOPE_COLUMN_TYPE.varchar);
     await database.app.query(
       `CREATE TABLE tv (id serial, project_id varchar(64) NOT NULL, body text NOT NULL); ${scopePolicySql(varchar)}`,
@@ -241,7 +241,7 @@ describeDb('assertScopeReady: пути доступа к данным облас
     ).toEqual(['b']);
   });
 
-  it('политика сквозного доступа выдана не только роли сквозного доступа — policy-mismatch', async () => {
+  it('the cross-scope access policy is granted not only to the cross-scope access role — policy-mismatch', async () => {
     const scope = scopeOf();
     await createScopeTables(
       database,
@@ -257,7 +257,7 @@ describeDb('assertScopeReady: пути доступа к данным облас
     ]);
   });
 
-  it('canonicalFrom — тот же пул из одного соединения: готово, а не ожидание самого себя; timeoutMs больше 2^31−1 — отказ', async () => {
+  it('canonicalFrom is the same pool of one connection: ready, not waiting for itself; timeoutMs above 2^31−1 — a refusal', async () => {
     const scope = scopeOf();
     await createScopeTables(database, scope);
     const single = database.pool('app', 1);
@@ -266,7 +266,7 @@ describeDb('assertScopeReady: пути доступа к данным облас
     await expect(assertScopeReady(single, scope, { timeoutMs: 2 ** 31 - 1 })).resolves.toBeUndefined();
   });
 
-  it('CREATEROLE: ниже Postgres 16 роль выдаёт себе роль сквозного доступа — escalation; с 16 — не может, готово', async () => {
+  it('CREATEROLE: below Postgres 16 the role grants itself the cross-scope access role — escalation; since 16 it cannot, ready', async () => {
     const scope = scopeOf();
     await createScopeTables(database, scope);
     const creator = await database.extraRole('creator', 'NOSUPERUSER CREATEROLE');
@@ -277,18 +277,18 @@ describeDb('assertScopeReady: пути доступа к данным облас
     const below16 = (rows[0]?.version ?? 0) < 160_000;
     const problems = await problemsOf(creator.pool, scope);
     const granted = await creator.pool.query(`GRANT ${database.roles.maintenance} TO ${creator.role}`).then(
-      () => 'выдано',
+      () => 'granted',
       (error: unknown) => (error as { code?: string }).code,
     );
     await database.admin.query(`REVOKE ${database.roles.maintenance} FROM ${creator.role}`);
     expect({ below16, problems, granted }).toEqual(
       below16
-        ? { below16, problems: [[SCOPE_PROBLEM.escalation, null]], granted: 'выдано' }
+        ? { below16, problems: [[SCOPE_PROBLEM.escalation, null]], granted: 'granted' }
         : { below16, problems: 'ready', granted: '42501' },
     );
   });
 
-  it('внешняя таблица (postgres_fdw) с колонкой области: RLS не поддерживает — в списке «не таблица», вне списка — unlisted-table; без прав — готово', async () => {
+  it('a foreign table (postgres_fdw) with the scope column: RLS does not support it — in the list "not a table", outside the list — unlisted-table; without privileges — ready', async () => {
     const scope = scopeOf();
     await createScopeTables(database, scope);
     await database.admin.query(`
@@ -298,7 +298,7 @@ describeDb('assertScopeReady: пути доступа к данным облас
     `);
     try {
       const enable = await database.admin.query('ALTER TABLE remote_items ENABLE ROW LEVEL SECURITY').then(
-        () => 'включено',
+        () => 'enabled',
         (error: unknown) => (error as { code?: string }).code,
       );
       expect(enable).toBe('42809');
@@ -313,7 +313,7 @@ describeDb('assertScopeReady: пути доступа к данным облас
     }
   });
 
-  it('замёрзшая сеть посреди проверки: потолок timeoutMs держит, соединение уничтожается; после разморозки — готово', async () => {
+  it('a frozen network in the middle of the check: the timeoutMs ceiling holds, the connection is destroyed; after unfreezing — ready', async () => {
     const scope = scopeOf();
     await createScopeTables(database, scope);
     const target = new URL(database.urls.app);

@@ -1,7 +1,7 @@
 /**
- * Версия миграции в той записи, которой её сравнивает инструмент: числа без
- * ведущих нулей, без нулей в конце (Flyway: `1`, `1.0`, `01` — одна версия,
- * и он отказывает на втором файле; `1_1` = `1.1`).
+ * The migration version in the notation in which the tool compares it: numbers without
+ * leading zeros, without trailing zeros (Flyway: `1`, `1.0`, `01` are one version,
+ * and it refuses on the second file; `1_1` = `1.1`).
  */
 export function versionKey(version: string): string {
   const parts = version.split(/[._]/).map((part) => BigInt(part));

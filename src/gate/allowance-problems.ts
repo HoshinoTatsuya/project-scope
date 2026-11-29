@@ -2,10 +2,10 @@ import { MIGRATION_SCOPE_LIMITS } from '../constants/migration-scope-limits.cons
 import { visibleLength } from '../scope/visible-length';
 
 /**
- * Допущения гейтов (`notScoped`, `adoptedLater`): причина короче порога — по
- * видимым знакам: пробелы нулевой ширины и заполнители порог не набирают, —
- * и запись, которая не понадобилась (`used` — какие понадобились). Один текст
- * у обоих гейтов: покрытие сводит их отчёты и убирает повторы.
+ * Allowances of the gates (`notScoped`, `adoptedLater`): a reason shorter than the threshold — by
+ * visible characters: zero-width spaces and fillers do not add up to the threshold —
+ * and an entry that was not needed (`used` is which ones were needed). One text
+ * for both gates: the coverage gate merges their reports and removes repeats.
  */
 export function allowanceProblems(
   kind: 'notScoped' | 'adoptedLater',
@@ -17,11 +17,11 @@ export function allowanceProblems(
   for (const [name, reason] of Object.entries(entries)) {
     if (typeof reason !== 'string' || visibleLength(reason) < MIGRATION_SCOPE_LIMITS.MIN_REASON_LENGTH) {
       reasons.push(
-        `допущение ${name}: причина короче ${MIGRATION_SCOPE_LIMITS.MIN_REASON_LENGTH} символов — объясните, почему`,
+        `allowance ${name}: the reason is shorter than ${MIGRATION_SCOPE_LIMITS.MIN_REASON_LENGTH} characters — explain why`,
       );
     }
     if (used !== null && !used.has(name)) {
-      unused.push(`${kind}.${name}: не понадобилось — уберите запись`);
+      unused.push(`${kind}.${name}: not needed — remove the entry`);
     }
   }
   return { reasons, unused };

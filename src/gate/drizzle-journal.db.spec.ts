@@ -14,14 +14,14 @@ import type { ScopeTestDatabase } from '../testing/scope-test-database.type';
 import { readMigrationFiles } from './read-migration-files';
 
 /**
- * Журнал drizzle-kit, у которого `when` не растёт (ветки слиты, время
- * поправлено руками): НАСТОЯЩИЙ мигратор drizzle-orm на существующей базе
- * применяет только записи с `when` больше последнего применённого — и
- * «исправление» пропускается молча. Гейт, прочитавший все файлы журнала,
- * судил бы схему, которой в базе нет, — поэтому такой журнал — отказ.
+ * A drizzle-kit journal whose `when` does not grow (branches merged, the time
+ * corrected by hand): the REAL drizzle-orm migrator on an existing database
+ * applies only entries with a `when` greater than the last applied one — and the
+ * "fix" is skipped silently. A gate that read all files of the journal
+ * would judge a schema that does not exist in the database — so such a journal is a refusal.
  */
 describeDb(
-  'журнал drizzle: when не растёт — мигратор пропускает запись, гейт отказывает [нужен PG_TEST_URL]',
+  'the drizzle journal: when does not grow — the migrator skips an entry, the gate refuses [PG_TEST_URL required]',
   () => {
     let database: ScopeTestDatabase;
     let dir: string;
@@ -35,7 +35,7 @@ describeDb(
       await database?.drop();
     });
 
-    it('мигратор drizzle-orm применяет 2 из 3, представление остаётся без security_invoker; readMigrationFiles — отказ', async () => {
+    it('the drizzle-orm migrator applies 2 of 3, the view stays without security_invoker; readMigrationFiles is a refusal', async () => {
       const scope = defineProjectScope({
         setting: 'app.project_id',
         column: 'project_id',
@@ -84,7 +84,7 @@ describeDb(
         options: null,
       });
       expect(() => readMigrationFiles(dir)).toThrow(
-        '0001_view.sql, 0002_fix.sql — when 2000 не больше 3000 у предыдущей записи журнала',
+        '0001_view.sql, 0002_fix.sql — when 2000 is not greater than 3000 of the previous journal entry',
       );
     });
   },

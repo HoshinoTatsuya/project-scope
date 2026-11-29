@@ -1,10 +1,10 @@
 /**
- * Сессионный `set_config(…, false)` из DO-блока через `EXECUTE`: текст вызова —
- * строка внутри тела, и текстовый фильтр пулера pg-runtime его не видит, а
- * сверка состояния серверного соединения не видит своих параметров (`app.*`).
- * Так работа в обход фильтра оставляет значение на сессии — путь, который
- * закрывает только сброс параметров области в конце работы. Значения —
- * константы тестов (кавычек в них нет).
+ * A session `set_config(…, false)` from a DO block through `EXECUTE`: the call text is
+ * a string inside the body, and the text filter of the pg-runtime pooler does not see it, while
+ * the state check of the server connection does not see own parameters (`app.*`).
+ * This way a work bypassing the filter leaves a value on the session — a path that
+ * only the reset of the scope parameters at the end of the work closes. The values are
+ * test constants (they contain no quotes).
  */
 export function sessionSetByExecute(setting: string, value: string): string {
   return `DO $$BEGIN EXECUTE format('SELECT set_config(%L, %L, false)', '${setting}', '${value}'); END$$`;

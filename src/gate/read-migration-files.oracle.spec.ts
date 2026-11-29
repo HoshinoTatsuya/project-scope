@@ -5,16 +5,16 @@ import type { MigrationLayout } from '../types/migration-layout.type';
 import { readMigrationFiles } from './read-migration-files';
 
 /**
- * Состав и порядок миграций — как у НАСТОЯЩИХ инструментов. Ответы записаны
- * `scripts/layout-oracle.sh`: каждая фикстура `src/testing/layout-oracle/<инструмент>/<случай>`
- * применена самим инструментом (golang-migrate, dbmate, Flyway — версии в
- * ответах) к Postgres, каждый файл пишет свой путь в журнал — так видны и
- * состав, и порядок, и отказ инструмента.
+ * The composition and the order of migrations — as in the REAL tools. The answers are recorded by
+ * `scripts/layout-oracle.sh`: each fixture `src/testing/layout-oracle/<tool>/<case>`
+ * is applied by the tool itself (golang-migrate, dbmate, Flyway — the versions are in
+ * the answers) to Postgres, each file writes its path into a log — this way the
+ * composition, the order and a refusal of the tool are visible.
  *
- * Гейт обязан ответить тем же: применённое инструментом — те же пути в том же
- * порядке; отказ инструмента — отказ гейта. Строже инструмента гейт только в
- * одном: файл, похожий на миграцию, который инструмент молча пропускает, —
- * отказ (`STRICTER`, с причиной): гейт и база разошлись бы.
+ * The gate must answer the same: what the tool applied — the same paths in the same
+ * order; a refusal of the tool — a refusal of the gate. The gate is stricter than the tool only in
+ * one thing: a migration-like file that the tool silently skips is a
+ * refusal (`STRICTER`, with a reason): the gate and the database would diverge.
  */
 interface ToolAnswer {
   tool: MigrationLayout;
@@ -29,24 +29,24 @@ const ORACLE = join(__dirname, '..', 'testing', 'layout-oracle');
 const ANSWERS = JSON.parse(readFileSync(join(ORACLE, 'answers.json'), 'utf8')) as ToolAnswer[];
 
 /**
- * Случаи, где гейт строже инструмента: инструмент молча пропускает файл,
- * похожий на миграцию (или, как колбэк Flyway, исполняет файл вне модели
- * гейта), а гейт отказывает и называет этот файл.
+ * The cases where the gate is stricter than the tool: the tool silently skips a file
+ * that looks like a migration (or, like a Flyway callback, executes a file outside the model of
+ * the gate), and the gate refuses and names this file.
  */
 const STRICTER: Readonly<Record<string, string>> = {
-  'golang-migrate/subdirectory': 'файл миграции в подкаталоге не применится',
-  'golang-migrate/uppercase-direction': '.UP. — не направление для инструмента, файл не применится',
-  'golang-migrate/prefix-junk': 'имя не с номера — не применится',
-  'golang-migrate/huge-version': 'номер больше uint64 — инструмент файл молча пропускает',
-  'dbmate/subdirectory': 'файл миграции в подкаталоге не применится',
-  'dbmate/extension': '.SQL в верхнем регистре dbmate не читает',
-  'dbmate/prefix-junk': 'имя не с номера — не применится',
-  'flyway/lowercase-prefix': 'префикс v строчной Flyway не читает',
-  'flyway/prefix-junk': 'имя не с префикса V — не применится',
-  'flyway/callback': 'колбэк afterMigrate.sql исполняется после миграций, гейт его не моделирует',
+  'golang-migrate/subdirectory': 'a migration file in a subdirectory is not applied',
+  'golang-migrate/uppercase-direction': '.UP. is not a direction for the tool, the file is not applied',
+  'golang-migrate/prefix-junk': 'the name does not start with a number — not applied',
+  'golang-migrate/huge-version': 'the number is greater than uint64 — the tool silently skips the file',
+  'dbmate/subdirectory': 'a migration file in a subdirectory is not applied',
+  'dbmate/extension': 'dbmate does not read .SQL in upper case',
+  'dbmate/prefix-junk': 'the name does not start with a number — not applied',
+  'flyway/lowercase-prefix': 'Flyway does not read a lower-case v prefix',
+  'flyway/prefix-junk': 'the name does not start with the V prefix — not applied',
+  'flyway/callback': 'the afterMigrate.sql callback runs after the migrations, the gate does not model it',
 };
 
-/** Все файлы фикстуры (пути через `/`). */
+/** All files of the fixture (paths with `/`). */
 const filesOf = (dir: string, prefix = ''): string[] =>
   readdirSync(dir)
     .sort()
@@ -56,8 +56,8 @@ const filesOf = (dir: string, prefix = ''): string[] =>
         : [`${prefix}${name}`],
     );
 
-describe('readMigrationFiles против ответов настоящих инструментов', () => {
-  it('ответы есть для каждого инструмента и каждой фикстуры, версии инструментов записаны', () => {
+describe('readMigrationFiles against the answers of the real tools', () => {
+  it('there are answers for each tool and each fixture, the tool versions are recorded', () => {
     const recorded = new Set(ANSWERS.map((answer) => `${answer.tool}/${answer.case}`));
     const fixtures = ['golang-migrate', 'dbmate', 'flyway'].flatMap((tool) =>
       readdirSync(join(ORACLE, tool)).map((name) => `${tool}/${name}`),
@@ -68,7 +68,7 @@ describe('readMigrationFiles против ответов настоящих ин
       new Set(['golang-migrate', 'dbmate', 'flyway']),
     );
     expect(ANSWERS.every((answer) => answer.version.length > 0)).toBe(true);
-    // Выборка не выродилась: есть и применённые, и отказы инструмента, и строгие случаи.
+    // The sample did not degenerate: there are applied ones, tool refusals and strict cases.
     expect(ANSWERS.filter((answer) => answer.exitCode !== 0).length).toBeGreaterThanOrEqual(5);
     expect(Object.keys(STRICTER).every((key) => recorded.has(key))).toBe(true);
   });
@@ -84,10 +84,10 @@ describe('readMigrationFiles против ответов настоящих ин
         gate = error as Error;
       }
       if (answer.exitCode !== 0) {
-        // Инструмент отказал — гейт тоже.
+        // The tool refused — the gate too.
         expect(gate).toBeInstanceOf(Error);
       } else if (Object.hasOwn(STRICTER, key)) {
-        // Гейт строже: отказ называет файл, который инструмент пропустил (или колбэк, который он исполнил).
+        // The gate is stricter: the refusal names the file that the tool skipped (or the callback that it executed).
         expect(gate).toBeInstanceOf(Error);
         const named = filesOf(dir).filter(
           (path) => !answer.applied.includes(path) || /^(?:before|after)[A-Za-z]*\.sql$/.test(path),

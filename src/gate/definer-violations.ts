@@ -2,14 +2,14 @@ import type { RoutineFacts } from '../types/routine-facts.type';
 import { routineReach } from './routine-reach';
 
 /**
- * К концу истории — подпрограммы SECURITY DEFINER, которые касаются данных
- * области через ДРУГИЕ подпрограммы миграций (`routineReach`) или чьё тело не
- * прочесть: динамический SQL, язык кроме sql и plpgsql. Прямое касание названо
- * раньше, в своей миграции (`reported`).
+ * By the end of the history — SECURITY DEFINER routines that touch the scope
+ * data through OTHER routines of the migrations (`routineReach`) or whose body cannot
+ * be read: dynamic SQL, a language other than sql and plpgsql. A direct touch is named
+ * earlier, in its own migration (`reported`).
  */
 export function definerViolations(routines: ReadonlyMap<string, RoutineFacts>): string[] {
   const opaque =
-    'динамический SQL или тело на языке, которое гейт не читает: касается ли она таблиц области, не определить';
+    'dynamic SQL or a body in a language the gate does not read: whether it touches the scope tables cannot be determined';
   const violations: string[] = [];
   for (const [name, routine] of routines) {
     if (!routine.definer || routine.reported) {
@@ -21,10 +21,10 @@ export function definerViolations(routines: ReadonlyMap<string, RoutineFacts>): 
     }
     violations.push(
       found.via === name
-        ? `${routine.file}: функция SECURITY DEFINER ${name} — ${opaque}`
+        ? `${routine.file}: SECURITY DEFINER function ${name} — ${opaque}`
         : found.opaque
-          ? `${routine.file}: функция SECURITY DEFINER ${name} зовёт ${found.via} — ${opaque}`
-          : `${routine.file}: функция SECURITY DEFINER ${name} через ${found.via} касается таблицы области — исполняется правами владельца, который политик не проходит`,
+          ? `${routine.file}: SECURITY DEFINER function ${name} calls ${found.via} — ${opaque}`
+          : `${routine.file}: SECURITY DEFINER function ${name} touches a scope table through ${found.via} — it runs with the rights of the owner, who does not pass the policies`,
     );
   }
   return violations;

@@ -1,9 +1,9 @@
 /**
- * Уводит ли значение `search_path` имена без схемы из public: гейт читает
- * `items` как `public.items`, а сервер создаёт и ищет имя в ПЕРВОЙ схеме пути.
- * Безопасно: `public` первым, `"$user", public` (путь по умолчанию — роль без
- * своей схемы), `DEFAULT`. Значение, которое не разобрать, — уводит
- * (не определить = отказ).
+ * Whether a `search_path` value moves names without a schema away from public: the gate reads
+ * `items` as `public.items`, while the server creates and looks up the name in the FIRST schema of the path.
+ * Safe: `public` first, `"$user", public` (the default path — a role without
+ * its own schema), `DEFAULT`. A value that cannot be parsed moves them
+ * (cannot determine = a refusal).
  */
 export function searchPathMovesNames(value: string | undefined): boolean {
   if (value === undefined) {

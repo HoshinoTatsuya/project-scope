@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Записывает ответы НАСТОЯЩИХ инструментов миграций на фикстуры раскладок
-# (src/testing/layout-oracle/<инструмент>/<случай>/): что применено и в каком
-# порядке, или отказ. Каждый файл фикстуры пишет свой путь в oracle_log — так
-# видно и состав, и порядок. Результат — src/testing/layout-oracle/answers.json,
-# его сверяет спека `read-migration-files.oracle.spec.ts` без docker.
+# Records the answers of the REAL migration tools on the layout fixtures
+# (src/testing/layout-oracle/<tool>/<case>/): what is applied and in what
+# order, or a refusal. Each fixture file writes its own path into oracle_log — this way
+# both the composition and the order are visible. The result is src/testing/layout-oracle/answers.json,
+# checked by the spec `read-migration-files.oracle.spec.ts` without docker.
 #
-# Нужны образы (локально): postgres:17-alpine, migrate/migrate:v4.18.3,
-# ghcr.io/amacneil/dbmate:2, flyway/flyway:11. Сеть docker — внутренняя
-# (--internal): инструменты не ходят наружу. Перезаписать ответы — после смены
-# версии инструмента или новых случаев: scripts/layout-oracle.sh.
+# The images are needed (locally): postgres:17-alpine, migrate/migrate:v4.18.3,
+# ghcr.io/amacneil/dbmate:2, flyway/flyway:11. The docker network is internal
+# (--internal): the tools do not go outside. Rewrite the answers after a tool version
+# change or new cases: scripts/layout-oracle.sh.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 FIXTURES="${ROOT}/src/testing/layout-oracle"
@@ -40,8 +40,8 @@ done
 psql_root() { docker exec -i "${PG}" psql -h 127.0.0.1 -U test -d "$1" -v ON_ERROR_STOP=1 -tA; }
 
 version_of() {
-  # Весь вывод читается до конца (awk, а не grep -m1/tail): ранний выход читателя
-  # даёт SIGPIPE писателю, и под pipefail скрипт падал на ровном месте.
+  # All output is read to the end (awk, not grep -m1/tail): an early exit of the reader
+  # gives SIGPIPE to the writer, and under pipefail the script failed out of nowhere.
   local out
   case "$1" in
     golang-migrate) out="$(docker run --rm "${GOLANG_MIGRATE_IMAGE}" -version 2>&1 || true)" ;;
@@ -92,6 +92,6 @@ node -e '
   const lines = require("node:fs").readFileSync(process.argv[1], "utf8").trim().split("\n").map((line) => JSON.parse(line));
   require("node:fs").writeFileSync(process.argv[2], JSON.stringify(lines, null, 2) + "\n");
 ' "${LINES}" "${OUT}"
-# Вывод — через форматтер репозитория: иначе файл в git и вывод генератора расходятся навсегда.
+# The output goes through the repository formatter: otherwise the file in git and the generator output diverge forever.
 "${ROOT}/node_modules/.bin/biome" format --write "${OUT}" >/dev/null
-echo "записано: ${OUT}"
+echo "written: ${OUT}"

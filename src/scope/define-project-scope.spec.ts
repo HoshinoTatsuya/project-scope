@@ -11,7 +11,7 @@ const VALID: ProjectScopeOptions = {
 };
 
 describe('defineProjectScope', () => {
-  it('нормализует и замораживает описание; имена политик и параметра причины — из setting', () => {
+  it('normalizes and freezes the description; the policy names and the reason parameter come from setting', () => {
     const scope = defineProjectScope(VALID);
     expect(scope).toEqual({
       setting: 'app.project_id',
@@ -29,29 +29,33 @@ describe('defineProjectScope', () => {
   });
 
   it.each([
-    ['setting без префикса', { setting: 'project_id' }, 'setting'],
-    ['setting в верхнем регистре', { setting: 'App.project_id' }, 'setting'],
-    ['setting с кавычкой', { setting: "app.x'--" }, 'setting'],
-    ['колонка с пробелом', { column: 'project id' }, 'column'],
-    ['колонка с точкой', { column: 'project.id' }, 'column'],
-    ['неизвестный тип', { columnType: 'json' }, 'columnType'],
-    ['пустой список таблиц', { tables: [] }, 'tables пуст'],
-    ['таблица в кавычках', { tables: ['"items"'] }, 'таблица'],
-    ['три части имени', { tables: ['a.b.c'] }, 'таблица'],
-    ['повтор таблицы (public и без схемы)', { tables: ['items', 'public.items'] }, 'повторена: items'],
-    ['роль с дефисом', { maintenanceRole: 'app-maint' }, 'maintenanceRole'],
-    ['слишком длинный setting', { setting: `app.${'x'.repeat(60)}` }, 'длиннее 63'],
+    ['setting without a prefix', { setting: 'project_id' }, 'setting'],
+    ['setting in upper case', { setting: 'App.project_id' }, 'setting'],
+    ['setting with a quote', { setting: "app.x'--" }, 'setting'],
+    ['a column with a space', { column: 'project id' }, 'column'],
+    ['a column with a dot', { column: 'project.id' }, 'column'],
+    ['an unknown type', { columnType: 'json' }, 'columnType'],
+    ['an empty table list', { tables: [] }, 'tables is empty'],
+    ['a table in quotes', { tables: ['"items"'] }, 'table'],
+    ['three name parts', { tables: ['a.b.c'] }, 'table'],
     [
-      'имя политики совпало бы с политикой сквозного доступа другой области',
+      'a repeated table (public and without a schema)',
+      { tables: ['items', 'public.items'] },
+      'repeated: items',
+    ],
+    ['a role with a hyphen', { maintenanceRole: 'app-maint' }, 'maintenanceRole'],
+    ['a setting that is too long', { setting: `app.${'x'.repeat(60)}` }, 'longer than 63'],
+    [
+      'the policy name would coincide with the cross-scope access policy of another scope',
       { setting: 'app.x_maintenance' },
       '_maintenance',
     ],
     [
-      'параметр совпал бы с причиной другой области',
+      'the parameter would coincide with the reason of another scope',
       { setting: 'app.project_id_cross_reason' },
       '_cross_reason',
     ],
-  ])('%s — отказ', (_label, patch, message) => {
+  ])('%s is a refusal', (_label, patch, message) => {
     expect(() => defineProjectScope({ ...VALID, ...patch } as ProjectScopeOptions)).toThrow(message);
   });
 });

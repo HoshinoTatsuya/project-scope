@@ -1,7 +1,7 @@
-/** Файлы каталога миграций (пути относительно каталога, через `/`). */
+/** The files of a migrations directory (paths relative to the directory, with `/`). */
 export interface MigrationDirectory {
-  /** Файлы, которые инструмент раскладки видит: верхний уровень или всё дерево. */
+  /** Files that the layout tool sees: the top level or the whole tree. */
   readonly visible: readonly string[];
-  /** Файлы подкаталогов, которых инструмент не обходит (golang-migrate, dbmate). */
+  /** Files of subdirectories that the tool does not walk (golang-migrate, dbmate). */
   readonly nested: readonly string[];
 }
