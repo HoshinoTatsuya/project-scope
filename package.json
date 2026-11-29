@@ -115,8 +115,8 @@
     "registry": "https://registry.npmjs.org/"
   },
   "peerDependencies": {
-    "@jest/globals": ">=29",
     "@hoshinotatsuya/pg-runtime": "^0.7.1 || ^0.8.0 || ^0.9.0",
+    "@jest/globals": ">=29",
     "@types/pg": ">=8.15.0",
     "drizzle-orm": ">=0.45.2 <0.46",
     "pg": "^8.18.0"
@@ -131,11 +131,11 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.12",
-    "@jest/globals": "30.5.2",
-    "@hoshinotatsuya/arch-gates": "^0.12.2",
+    "@hoshinotatsuya/arch-gates": "^0.13.0",
     "@hoshinotatsuya/fault-kit": "^0.3.1",
     "@hoshinotatsuya/jest-groups": "^0.7.2",
     "@hoshinotatsuya/pg-runtime": "0.9.1",
+    "@jest/globals": "30.5.2",
     "@types/jest": "30.0.0",
     "@types/node": "24.0.15",
     "@types/pg": "8.23.1",
