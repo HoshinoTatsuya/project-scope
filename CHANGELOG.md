@@ -16,6 +16,9 @@ All notable changes to this package are documented here. The format follows
   context of each scope. An `INSERT` that only writes the scope table is not flagged: without a context it is
   refused loudly (`42501`).
 
+### Changed
+- Peer `@hoshinotatsuya/pg-runtime` also accepts ^0.13.0 (tested on 0.13.0, now the devDependency).
+
 ### Added
 - `bench/session-probe-parts.cjs`: the cost of pg-runtime's session probe (sent with BEGIN and COMMIT in pooler
   mode), column by column, timed by a loop on the server.

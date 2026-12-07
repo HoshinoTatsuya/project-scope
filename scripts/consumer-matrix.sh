@@ -80,7 +80,7 @@ it('the gate harness for jest loads in the consumer jest', () => {
 
 failures=0
 run_case() {
-  local label="$1" module="$2" resolution="$3" type="$4" jest="$5" runtime="${6:-0.11.0}" drizzle="${7:-0.45.2}"
+  local label="$1" module="$2" resolution="$3" type="$4" jest="$5" runtime="${6:-0.13.0}" drizzle="${7:-0.45.2}"
   local dir="${WORK}/${label}"
   mkdir -p "${dir}/src"
   cat >"${dir}/package.json" <<JSON
