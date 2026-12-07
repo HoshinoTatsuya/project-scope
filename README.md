@@ -44,6 +44,13 @@ Call `assertScopeReady(pool, tenants)` at startup: it refuses to start on any of
 | [Supabase-style RLS](https://supabase.com/docs/guides/database/postgres/row-level-security) with `auth.uid()` | the policy knows the user, not only the tenant, so it is authorization as well; built for clients that query the database directly with the user's JWT | from your own backend something has to set the JWT claims for each transaction (the [drizzle RLS docs](https://orm.drizzle.team/docs/rls) show a wrapper that calls `set_config(…, true)` for it); `auth.uid()` is `null` for a JWT without `sub`; the secret key's `service_role` has `bypassrls`; views bypass RLS unless `security_invoker = true` (all four from the Supabase page). This package is for server code on node-postgres and does not know users: authorization stays yours |
 | drizzle's own RLS support (`pgPolicy`, `.enableRLS()`; [docs](https://orm.drizzle.team/docs/rls)) | the policies live next to the table and drizzle-kit generates them | `FORCE ROW LEVEL SECURITY` and `REVOKE TRUNCATE` (the drizzle RLS page does not mention FORCE; the migration gate flags the drizzle-kit form without it, [`migration-scope-violations.spec.ts`](src/gate/migration-scope-violations.spec.ts)), and setting the context. `scopePgPolicies(scope)` gives you the same policies as drizzle objects |
 
+## Reproduce it yourself
+
+Each pitfall below has a script that shows it on a throwaway PostgreSQL and PgBouncer (BEFORE: the setup RLS
+tutorials show) and then shows this package closing it (AFTER), with the rows each side reads:
+`sh repro/run.sh` (needs Docker, Node.js 24 and pnpm). What each script does and its real output:
+[repro/README.md](repro/README.md).
+
 ## RLS pitfalls checked at startup
 
 Each pitfall is reproduced against a real Postgres by the linked spec, under an application role without

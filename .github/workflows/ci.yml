@@ -96,3 +96,19 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm run test:consumers
+
+  repro:
+    # repro/: one script per RLS pitfall, BEFORE (row-level security set up by hand) next to AFTER
+    # (this package) on a throwaway PostgreSQL and PgBouncer. A script exits non-zero when its AFTER
+    # side does not hold or its BEFORE side no longer reproduces, and run.sh then fails the job.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: sh repro/run.sh

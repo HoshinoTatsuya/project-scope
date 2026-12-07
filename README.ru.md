@@ -44,6 +44,13 @@ export const listInvoices = (pool: Pool, tenantId: string) =>
 | [RLS в стиле Supabase](https://supabase.com/docs/guides/database/postgres/row-level-security) с `auth.uid()` | политика знает пользователя, а не только арендатора, то есть это ещё и авторизация; сделано для клиентов, которые ходят в базу напрямую с JWT пользователя | из своего бэкенда утверждения JWT кто-то должен задавать на каждую транзакцию ([документация drizzle по RLS](https://orm.drizzle.team/docs/rls) показывает для этого обёртку с `set_config(…, true)`); `auth.uid()` равен `null` для JWT без `sub`; роль `service_role` секретного ключа имеет `bypassrls`; представления обходят RLS без `security_invoker = true` (все четыре пункта — со страницы Supabase). Этот пакет — для серверного кода на node-postgres и пользователей не знает: авторизация остаётся на вас |
 | собственная поддержка RLS в drizzle (`pgPolicy`, `.enableRLS()`; [документация](https://orm.drizzle.team/docs/rls)) | политики лежат рядом с таблицей, drizzle-kit их генерирует | `FORCE ROW LEVEL SECURITY` и `REVOKE TRUNCATE` (страница drizzle про RLS FORCE не упоминает; гейт миграций отмечает форму drizzle-kit без него, [`migration-scope-violations.spec.ts`](src/gate/migration-scope-violations.spec.ts)) и установка контекста. `scopePgPolicies(scope)` даёт те же политики объектами drizzle |
 
+## Воспроизвести самому
+
+Для каждой ловушки ниже есть скрипт: он показывает её на одноразовых PostgreSQL и PgBouncer (ДО: настройка, как в
+учебниках по RLS), а затем — как её закрывает этот пакет (ПОСЛЕ), со строками, которые читает каждая сторона:
+`sh repro/run.sh` (нужны Docker, Node.js 24 и pnpm). Что делает каждый скрипт и его настоящий вывод —
+[repro/README.md](repro/README.md) (на английском).
+
 ## Ловушки RLS, которые проверяются на старте
 
 Каждую ловушку воспроизводит на настоящем Postgres спека по ссылке, под ролью приложения без суперправ, которая

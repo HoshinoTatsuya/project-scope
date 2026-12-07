@@ -103,7 +103,7 @@
   "scripts": {
     "build": "rimraf dist && tsc -p tsconfig.build.json && node scripts/emit-esm-types.cjs",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.examples.json && tsc -p tsconfig.drizzle-1.json && node scripts/check-readme-examples.cjs && scripts/check-public-types.sh",
-    "lint": "biome check src test-deps/drizzle-1/specs",
+    "lint": "biome check src test-deps/drizzle-1/specs repro",
     "test": "scripts/with-postgres.sh scripts/test-drizzle-lines.sh",
     "test:consumers": "scripts/consumer-matrix.sh",
     "prepublishOnly": "pnpm run typecheck && pnpm run test && pnpm run test:replica && pnpm run test:pgbouncer && pnpm run test:consumers && pnpm run build",
