@@ -80,7 +80,7 @@ it('the gate harness for jest loads in the consumer jest', () => {
 
 failures=0
 run_case() {
-  local label="$1" module="$2" resolution="$3" type="$4" jest="$5" runtime="${6:-0.10.0}" drizzle="${7:-0.45.2}"
+  local label="$1" module="$2" resolution="$3" type="$4" jest="$5" runtime="${6:-0.11.0}" drizzle="${7:-0.45.2}"
   local dir="${WORK}/${label}"
   mkdir -p "${dir}/src"
   cat >"${dir}/package.json" <<JSON
@@ -163,11 +163,16 @@ JS
   (cd "${dir}" && pnpm install --prefer-offline --silent >"${dir}/install.log" 2>&1) || {
     echo "${label}: install failed"; tail -5 "${dir}/install.log"; failures=$((failures + 1)); return
   }
-  # The case checks the drizzle line it names: a case that silently got another version proves nothing.
+  # The case checks the drizzle line and the pg-runtime version it names: a case that silently got another
+  # version proves nothing.
   local installed
   installed="$(cd "${dir}" && node -p 'require("./node_modules/drizzle-orm/package.json").version')"
   if [[ "${installed}" != "${drizzle}" ]]; then
     echo "${label}: drizzle-orm ${installed} is installed, ${drizzle} expected"; failures=$((failures + 1)); return
+  fi
+  installed="$(cd "${dir}" && node -p 'require("./node_modules/@hoshinotatsuya/pg-runtime/package.json").version')"
+  if [[ "${installed}" != "${runtime}" ]]; then
+    echo "${label}: pg-runtime ${installed} is installed, ${runtime} expected"; failures=$((failures + 1)); return
   fi
   if (cd "${dir}" && node_modules/.bin/tsc -p tsconfig.json >"${dir}/tsc.log" 2>&1); then
     echo "${label}: tsc is green"
@@ -200,9 +205,14 @@ run_case node16 node16 node16 commonjs jest
 run_case nodenext nodenext nodenext commonjs jest
 run_case bundler-esm esnext bundler module tsc-only
 run_case nodenext-esm nodenext nodenext module tsc-only
-run_case commonjs-drizzle1 commonjs "" commonjs jest 0.10.0 1.0.0-rc.6
-run_case nodenext-drizzle1 nodenext nodenext commonjs jest 0.10.0 1.0.0-rc.6
-run_case nodenext-esm-drizzle1 nodenext nodenext module tsc-only 0.10.0 1.0.0-rc.6
+run_case commonjs-drizzle1 commonjs "" commonjs jest 0.11.0 1.0.0-rc.6
+run_case nodenext-drizzle1 nodenext nodenext commonjs jest 0.11.0 1.0.0-rc.6
+run_case nodenext-esm-drizzle1 nodenext nodenext module tsc-only 0.11.0 1.0.0-rc.6
+# The earlier published pg-runtime lines of the peer range: 0.10 (its first release with drizzle-orm 1.0) on both
+# drizzle lines, and 0.9 on drizzle-orm 0.45 (0.9 does not accept 1.0).
+run_case commonjs-runtime010 commonjs "" commonjs jest 0.10.0
+run_case commonjs-runtime010-drizzle1 commonjs "" commonjs jest 0.10.0 1.0.0-rc.6
+run_case commonjs-runtime091 commonjs "" commonjs jest 0.9.1
 # The earlier pg-runtime lines (0.7, 0.8) were not published on npmjs.com: their compatibility was checked
 # before publication and is not repeated in the public CI — there is nothing to install.
 

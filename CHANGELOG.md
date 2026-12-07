@@ -4,6 +4,31 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package uses
 [Semantic Versioning](https://semver.org/) (before 1.0 a breaking change bumps the minor version).
 
+## 0.4.2 — 2026-12-07
+
+### Changed
+- The `@hoshinotatsuya/pg-runtime` peer range adds `^0.11.0`; the devDependency is 0.11.0. The package code is
+  unchanged: nothing in it unwrapped drizzle's `DrizzleQueryError`. What 0.11.0 changes for a caller of `withScope`
+  and `withCrossScope`: a pg-runtime refusal of a statement sent through `tx` (`PoolerIncompatibleError` under
+  `transactionPooler`) now arrives as itself, with drizzle's error in its `queryError`; with pg-runtime up to 0.10 it
+  arrives as the `cause` of `DrizzleQueryError`. A statement sent through `client` arrives as itself on every
+  version, as before. A new spec in `isolation.db.spec.ts` checks the top-level and the nested (savepoint) case on
+  both drizzle-orm lines.
+- The consumer matrix (`pnpm test:consumers`) installs pg-runtime 0.11.0 by default and adds cases with 0.10.0
+  (drizzle-orm 0.45 and 1.0) and 0.9.1 (drizzle-orm 0.45); each case checks that the pg-runtime version it names is
+  the one installed.
+
+### Added
+- `bench/withscope-cost.cjs`: the statements a `withScope` transaction sends and its time against a transaction
+  written by hand (4 / 7 / 6 statements; medians over 2,000 runs after 200 warm-up runs, one connection).
+
+### Documentation
+- README and README.ru: a Cost section with the numbers of 2026-12-07 (Apple M4, PostgreSQL 17.11 in Docker):
+  transaction medians 0.723 / 1.237 / 2.702 ms (by hand / `withScope` / `withScope` with `transactionPooler`), the
+  policy cost from `bench/policy-cost.cjs` (0.115 / 0.097 / 0.146 / 0.091 / 0.093 ms medians); the earlier
+  "policy plus filter costs about 0.04 ms" is 0.031 ms in that run, and the Russian "one query more" was wrong
+  (three more statements, two in pooler mode). The peer range and how pg-runtime's errors reach the caller.
+
 ## 0.4.1 — 2026-12-07
 
 ### Documentation

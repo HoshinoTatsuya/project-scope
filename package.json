@@ -1,6 +1,6 @@
 {
   "name": "@hoshinotatsuya/project-scope",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Data isolation by scope (project, tenant, organization) on PostgreSQL row-level security as a second line of defence behind WHERE: migration policies that fail closed without a context, transaction-only context, a startup readiness check of the catalog and a coverage gate for schema and migrations.",
   "keywords": [
     "postgres",
@@ -115,7 +115,7 @@
     "registry": "https://registry.npmjs.org/"
   },
   "peerDependencies": {
-    "@hoshinotatsuya/pg-runtime": "^0.7.1 || ^0.8.0 || ^0.9.0 || ^0.10.0",
+    "@hoshinotatsuya/pg-runtime": "^0.7.1 || ^0.8.0 || ^0.9.0 || ^0.10.0 || ^0.11.0",
     "@jest/globals": ">=29",
     "@types/pg": ">=8.15.0",
     "drizzle-orm": ">=0.45.2 <0.46 || >=1.0.0-rc.6 <2",
@@ -134,7 +134,7 @@
     "@hoshinotatsuya/arch-gates": "^0.13.0",
     "@hoshinotatsuya/fault-kit": "^0.3.1",
     "@hoshinotatsuya/jest-groups": "^0.7.2",
-    "@hoshinotatsuya/pg-runtime": "0.10.0",
+    "@hoshinotatsuya/pg-runtime": "0.11.0",
     "@jest/globals": "30.5.2",
     "@types/jest": "30.0.0",
     "@types/node": "24.0.15",

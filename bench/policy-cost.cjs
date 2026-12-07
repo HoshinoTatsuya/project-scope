@@ -3,8 +3,8 @@
  * The cost of the scope policy on reads: a table of 1 000 000 rows (1000 scopes of
  * 1000 rows), an index on the scope column. A measurement BEFORE the policy (the application role,
  * RLS off) and AFTER (`scopePolicySql`, context per transaction) — the plan and
- * the server execution time (`EXPLAIN (ANALYZE)`), the median and p95 over 300 queries
- * with a random scope.
+ * the server execution time (`EXPLAIN (ANALYZE)`), the median and p95 over 300 queries,
+ * each for a different scope (`(run * 7919) % 1000`).
  *
  * Run: `pnpm build && scripts/with-postgres.sh node bench/policy-cost.cjs`
  * (a superuser PG_TEST_URL is needed: the database and the role are created and removed).

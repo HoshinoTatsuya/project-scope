@@ -119,7 +119,7 @@ migrations before they reach a database.
   [`withCrossScope`](#withcrossscopedb-scope--reason--work-options--promiset),
   [`assertScopeReady`](#assertscopereadypool-scope--timeoutms-canonicalfrom---promisevoid),
   [gate](#gate-entries-gate-and-gatejest), [errors](#errors)
-- [Guarantees and limits](#guarantees-and-limits) · [Failure behavior](#failure-behavior) ·
+- [Guarantees and limits](#guarantees-and-limits) · [Failure behavior](#failure-behavior) · [Cost](#cost) ·
   [Adopting existing tables](#adopting-existing-tables)
 - [Requirements: drizzle-orm 0.45 and 1.0](#requirements-drizzle-orm-045-and-10) · [Compatibility](#compatibility) ·
   [Testing and development](#testing-and-development)
@@ -156,7 +156,7 @@ pnpm add -D @types/pg   # optional, for TypeScript
 
 | Peer | Range | Why |
 |---|---|---|
-| `@hoshinotatsuya/pg-runtime` | `^0.7.1 \|\| ^0.8.0 \|\| ^0.9.0 \|\| ^0.10.0` (0.10.0 for drizzle-orm 1.0) | transactions, session reset, pooler guard — **one copy per process** (nesting is detected through it) |
+| `@hoshinotatsuya/pg-runtime` | `^0.7.1 \|\| ^0.8.0 \|\| ^0.9.0 \|\| ^0.10.0 \|\| ^0.11.0` (0.10.0 or later for drizzle-orm 1.0) | transactions, session reset, pooler guard — **one copy per process** (nesting is detected through it) |
 | `drizzle-orm` | `>=0.45.2 <0.46 \|\| >=1.0.0-rc.6 <2` ([both lines](#requirements-drizzle-orm-045-and-10)) | the database handle (`drizzle({ client: pool })`), `scopePgPolicies`, the schema gate |
 | `pg` | `^8.18.0` | driver |
 | `@jest/globals` | `>=29` (optional) | only for the `/gate/jest` entry |
@@ -451,6 +451,14 @@ Its limit: `DO $$…$$` bodies and dynamic SQL are not read — `assertScopeRead
 | `CrossScopeRefusedError` | `withCrossScope` without `maintenanceRole` or not under that role |
 | `Error` from `defineProjectScope`, `withScope`, `assertScopeReady` | invalid options or scope id (before any query) |
 
+pg-runtime's own errors pass through unchanged, among them `PoolerIncompatibleError` (a statement of the work that
+would leave session state behind a transaction pooler, refused before it is sent) and `SessionStateLeakError`. A
+statement refused through `client` arrives as itself. A statement refused through `tx` arrives as itself with
+pg-runtime 0.11.0 or later (drizzle's `DrizzleQueryError` around it, with the statement text in `query`, is in the
+error's `queryError`); with pg-runtime up to 0.10 it arrives as the `cause` of drizzle's `DrizzleQueryError`.
+Walking the `cause` chain from the error itself works with every version
+([`isolation.db.spec.ts`](src/context/isolation.db.spec.ts), "… a session SET sent through tx …").
+
 ## Guarantees and limits
 
 Guaranteed (each checked against a real server):
@@ -477,10 +485,7 @@ Not provided — by design:
 - your own `app.*` settings set with `SET` on connect are not restored after a scope transaction — set them in the
   startup packet, on the role, or per transaction.
 
-Cost (`bench/policy-cost.cjs`, PostgreSQL 17, 1 000 000 rows, 1000 scopes, B-tree on the scope column): the
-policy becomes an index condition, so a query that forgot `WHERE` uses the same index plan as one with it; policy
-plus filter costs about 0.04 ms at the median. Without an index on the scope column every query would be a full
-scan — the index is mandatory.
+What a transaction and the policy cost is measured in [Cost](#cost).
 
 ## Failure behavior
 
@@ -492,6 +497,47 @@ Fails closed everywhere:
 - a broken connection during the startup check does not crash the process — it is reported as `undetermined`;
 - an invalid scope id, option, or a context change inside the work → an error before or instead of COMMIT;
 - the gate treats SQL it cannot read as a violation.
+
+## Cost
+
+Both scripts are in [`bench/`](bench); rerun them before you rely on a line. Machine for every number below: Apple
+M4, macOS 27.0.1, Docker 29.9.3, PostgreSQL 17.11 (`postgres:17-alpine` in Docker, started by
+`scripts/with-postgres.sh`), Node.js 24.22.1, 2026-12-07.
+
+**One transaction.** `withScope` sends more statements than a transaction written by hand
+([`bench/withscope-cost.cjs`](bench/withscope-cost.cjs): one query of work, a drizzle `select` of 2 rows; one pool
+connection, no pooler in between; the statements of one run counted at `pg`'s `Client#query`; the time of the whole
+transaction on the client, 2,000 runs after 200 warm-up runs; project-scope 0.4.2, pg-runtime 0.11.0, drizzle-orm
+0.45.2, pg 8.18.0):
+
+| Transaction | Statements | Median | p95 |
+|---|---|---|---|
+| by hand: drizzle's `db.transaction`, `set_config(…, true)` first | 4: BEGIN, `set_config`, the query, COMMIT | 0.723 ms | 1.008 ms |
+| `withScope` | 7: also the check that the work kept the context, the reset of the scope settings before COMMIT and the connection reset after it | 1.237 ms | 1.533 ms |
+| `withScope`, `transactionPooler: true` | 6: no connection reset (it would land on another client's server connection), but BEGIN and COMMIT each carry a read of `pg_settings` that catches session state left by the work | 2.702 ms | 4.951 ms |
+
+The machine was busy during these runs (load average between 8 and 11). Two more runs right after gave medians of
+0.826 / 1.423 / 2.946 ms and 0.697 / 1.227 / 3.347 ms; the pooler line varies most. An earlier run the same day
+with project-scope 0.4.1 and pg-runtime 0.10.0 gave 0.70 / 1.25 / 2.16 ms. Over a network each extra statement
+costs one more round trip.
+
+**The policy** ([`bench/policy-cost.cjs`](bench/policy-cost.cjs), run at 08:08 UTC: 1,000,000 rows in 1,000
+scopes, a B-tree on the scope column, the application role without superuser rights; the server execution time
+from `EXPLAIN (ANALYZE)`, 300 queries per line, each for a different scope):
+
+| Query | Plan | Rows | Median | p95 |
+|---|---|---|---|---|
+| RLS off, `count(*)` with `WHERE` | Aggregate → Index Only Scan | 1 (of 1000) | 0.115 ms | 0.143 ms |
+| RLS off, first page of 50 with `WHERE` | Limit → Sort → Index Scan | 50 | 0.091 ms | 0.110 ms |
+| policy and a `WHERE` on the same scope | Aggregate → Result → Index Only Scan | 1 | 0.146 ms | 0.182 ms |
+| policy, `count(*)` without `WHERE` | Aggregate → Index Only Scan | 1 | 0.097 ms | 0.127 ms |
+| policy, first page of 50 without `WHERE` | Limit → Sort → Index Scan | 50 | 0.093 ms | 0.117 ms |
+| policy, no context, `count(*)` | Aggregate → Index Only Scan (condition NULL) | 0 counted | 0.009 ms | 0.017 ms |
+
+The policy expression is STABLE (`current_setting`) and becomes the index condition, so a query that forgot `WHERE`
+gets the same index plan as one with it. Policy plus filter cost 0.031 ms more at the median than the filter alone
+(0.146 − 0.115: one more Result node that checks the same condition). Without an index on the scope column every
+query would scan the whole table: the index (or a composite index led by the column) is mandatory.
 
 ## Adopting existing tables
 
@@ -538,8 +584,11 @@ pnpm test             # needs Docker: a throwaway postgres:17-alpine (PG_TEST_UR
                       # the suite against drizzle-orm 0.45, then against 1.0
 pnpm test:replica     # needs Docker: primary + hot standby (streaming replication)
 pnpm test:pgbouncer   # needs Docker: PostgreSQL behind PgBouncer (edoburu/pgbouncer) in transaction mode
-pnpm test:consumers   # packs the build into throwaway commonjs/node16/nodenext/ESM projects
+pnpm test:consumers   # packs the build into throwaway commonjs/node16/nodenext/ESM projects,
+                      # with pg-runtime 0.11.0, 0.10.0 and 0.9.1
 pnpm build
+pnpm build && scripts/with-postgres.sh node bench/withscope-cost.cjs   # the Cost tables
+pnpm build && scripts/with-postgres.sh node bench/policy-cost.cjs
 ```
 
 Tests run through `jest-groups`: groups of at most 300 tests, one after another, at most 2 workers. `pnpm test`

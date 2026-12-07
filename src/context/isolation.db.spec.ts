@@ -1,10 +1,11 @@
 import {
   CommitRolledBackError,
+  PoolerIncompatibleError,
   SESSION_BASELINE,
   TransactionClientMisuseError,
   transactionKeepingFailure,
 } from '@hoshinotatsuya/pg-runtime';
-import { sql } from 'drizzle-orm';
+import { DrizzleQueryError, sql } from 'drizzle-orm';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool, type PoolClient } from 'pg';
 
@@ -614,6 +615,40 @@ describeDb('scope isolation under the application role [PG_TEST_URL required]', 
           "SELECT current_setting('app.project_id', true) AS value",
         )
       ).rows[0]?.value,
+    ).toBe('');
+  });
+
+  it('under transactionPooler a session SET sent through tx reaches the caller as PoolerIncompatibleError itself (drizzle error in queryError), at the top level and in a nested withScope', async () => {
+    const single = database.pool('app', 1);
+    const db = drizzle({ client: single });
+    const sessionSet = sql.raw(`SET app.project_id = '${PROJECT.b}'`);
+    const top = await rejectionOf(
+      withScope(db, scope, PROJECT.a, (tx) => tx.execute(sessionSet), { transactionPooler: true }),
+    );
+    const nested = await rejectionOf(
+      withScope(
+        db,
+        scope,
+        PROJECT.a,
+        () => withScope(db, scope, PROJECT.a, (tx) => tx.execute(sessionSet), { transactionPooler: true }),
+        { transactionPooler: true },
+      ),
+    );
+    for (const refused of [top, nested]) {
+      // Not drizzle's wrapper: pg-runtime 0.11 takes its own refusal out of DrizzleQueryError.
+      expect(refused).toBeInstanceOf(PoolerIncompatibleError);
+      const { queryError } = refused as PoolerIncompatibleError;
+      expect(queryError).toBeInstanceOf(DrizzleQueryError);
+      expect(queryError?.query).toContain('SET app.project_id');
+      expect(queryError?.cause).toBe(refused);
+    }
+    // Refused before sending: the connection has no session value of the scope.
+    expect(
+      (
+        await single.query<{ value: string | null }>(
+          "SELECT current_setting('app.project_id', true) AS value",
+        )
+      ).rows[0]?.value ?? '',
     ).toBe('');
   });
 
