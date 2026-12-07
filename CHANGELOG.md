@@ -4,6 +4,43 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package uses
 [Semantic Versioning](https://semver.org/) (before 1.0 a breaking change bumps the minor version).
 
+## 0.4.3 — 2026-12-07
+
+No change to the package code: repro scripts, benchmarks and documentation.
+
+### Changed
+- `repro/04-session-set-under-pgbouncer.mjs` runs `assertScopeReady` the way an application does, at startup
+  before any request (it answers `ready`: the check reads the catalog and the connection, not code that sends a
+  session `SET`), and again once the session value sits on the server connection (`context-outside-transaction`).
+  The README no longer says the startup check refuses all five pitfalls: it refuses 1, 2, 3 and 5; for pitfall 4
+  the guard is `withScope`, for the work inside it.
+- `repro/02-superuser-suite.mjs` shows that the three tests with `WHERE` stay green under the application role on a
+  table without RLS, and adds a fourth test (tenant B's query without `WHERE` must read only `b.1`): green with the
+  policy, red without RLS.
+- `repro/05-view-and-foreign-key.mjs` adds a control: the same plain view owned by a role without superuser rights
+  or `BYPASSRLS` filters, and shows every row again after `ALTER VIEW … OWNER TO postgres`; the pitfall is titled
+  "a view owned by a superuser and a foreign key go around RLS".
+- `repro/run.sh` pins its images: `postgres:17.12-alpine` and PgBouncer 1.26.1 by digest (they were
+  `postgres:17-alpine` and `edoburu/pgbouncer:latest`).
+- `bench/withscope-cost.cjs` counts round trips (in pooler mode 6 round trips carry 8 statements), interleaves the
+  variants and prints the load average; `bench/policy-cost.cjs` measures two copies of the table (without RLS and
+  with the policy), runs `VACUUM (ANALYZE)` before the first query, filters by `$1` as application code does, and
+  interleaves the variants.
+
+### Added
+- `bench/withscope-pooler-throughput.cjs`: transactions per second through PgBouncer in transaction mode (8 server
+  connections, 16 and 64 clients) for a transaction by hand, `withScope` with `transactionPooler: true`, and a bare
+  `pg` transaction without and with pg-runtime's session probe. `scripts/with-pgbouncer.sh` takes
+  `PG_POOLER_POOL_SIZE`.
+
+### Documentation
+- README and README.ru: Cost with three runs per number on PostgreSQL 15.20 and the load average (by hand /
+  `withScope` / pooler mode: medians 0.80–1.03 / 1.38–1.77 / 2.27–3.02 ms; through PgBouncer the pooler mode
+  commits about 2.7 times fewer transactions per second, most of it the session probe); limits: not a defence
+  against SQL injection (any statement can `set_config` another scope), the startup check is a point-in-time
+  check (run it after every migration), planner estimates and shared sequences as channels, PgBouncer's
+  `server_reset_query_always`, PostgreSQL 19 not tested yet, current minors fix RLS-related vulnerabilities.
+
 ## 0.4.2 — 2026-12-07
 
 ### Changed

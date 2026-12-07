@@ -1,7 +1,9 @@
-// Pitfall 5: a view and a foreign key go around RLS.
+// Pitfall 5: a view owned by a superuser and a foreign key go around RLS.
 // A view runs with its OWNER's rights unless it is created WITH (security_invoker = true), and the
-// migrations usually run as a superuser, which owns the view. Foreign key checks and cascades always
-// bypass row security: another tenant learns which ids exist and attaches rows to them.
+// migrations usually run as a superuser, which owns the view. A plain view owned by a role that is
+// subject to the policies filters correctly, until its owner changes: the script shows both. Foreign
+// key checks and cascades always bypass row security: another tenant learns which ids exist and
+// attaches rows to them.
 import { defineProjectScope, scopePolicySql } from '@hoshinotatsuya/project-scope';
 
 import {
@@ -27,6 +29,8 @@ const scope = defineProjectScope({
   tables: ['invoices', 'payments'],
 });
 const ROLE = 'view_app';
+/** The owner of the control view: no superuser, no BYPASSRLS, so the policies apply to it. */
+const VIEW_OWNER = 'view_owner';
 const MISSING_ID = 999_999;
 
 /** The schema as a migration run by the superuser creates it; the application role gets plain grants. */
@@ -70,8 +74,32 @@ const pay = (pool, invoiceId, { rollback }) =>
     ),
   );
 
+/**
+ * The control: the same plain view, owned by a role that is subject to the policies, reads through
+ * them; handed to the superuser with ALTER VIEW ... OWNER TO, the same view reads every row. Why the
+ * startup check refuses a plain view whoever owns it: the safety rests on the owner, which changes
+ * without touching the view.
+ */
+const ownedViewCase = async (database, pool) => {
+  await asSuperuser(
+    `CREATE VIEW invoice_list_owned AS SELECT id, tenant_id, body FROM invoices;
+     GRANT SELECT ON invoices TO ${VIEW_OWNER};
+     ALTER VIEW invoice_list_owned OWNER TO ${VIEW_OWNER};
+     GRANT SELECT ON invoice_list_owned TO ${ROLE};`,
+    [],
+    database,
+  );
+  const read = () => inTenantTransaction(pool, TENANT.b, (client) => bodies(client, 'invoice_list_owned'));
+  const owned = await read();
+  line(`the same plain view owned by "${VIEW_OWNER}" (no superuser, no BYPASSRLS): ${rowsText(owned)}`);
+  await asSuperuser('ALTER VIEW invoice_list_owned OWNER TO postgres', [], database);
+  const handedOver = await read();
+  line(`that view after ALTER VIEW ... OWNER TO postgres: ${rowsText(handedOver)}`);
+  return { owned, handedOver };
+};
+
 /** Tenant B's view of the data: the table, the view, and two payment attempts. */
-const probe = async (database, ids) => {
+const probe = async (database, ids, { ownedView = false } = {}) => {
   const pool = poolOf(database, ROLE);
   const { table, view } = await inTenantTransaction(pool, TENANT.b, async (client) => ({
     table: await bodies(client, 'invoices'),
@@ -79,6 +107,7 @@ const probe = async (database, ids) => {
   }));
   line(`tenant B reads the table invoices: ${rowsText(table)}`);
   line(`tenant B reads the view invoice_list: ${rowsText(view)}`);
+  const owned = ownedView ? await ownedViewCase(database, pool) : undefined;
   const missing = await pay(pool, MISSING_ID, { rollback: true });
   line(`tenant B adds a payment to invoice id ${MISSING_ID} (no such invoice): ${missing}`);
   const foreign = await pay(pool, ids['a.1'], { rollback: false });
@@ -91,12 +120,13 @@ const probe = async (database, ids) => {
   );
   const paymentsAfter = await countPayments();
   line(`tenant A deletes its invoice a.1: payments of tenant B ${paymentsBefore} -> ${paymentsAfter}`);
-  return { pool, table, view, missing, foreign, paymentsBefore, paymentsAfter };
+  return { pool, table, view, owned, missing, foreign, paymentsBefore, paymentsAfter };
 };
 
 await run(async () => {
-  title('Pitfall 5: a view and a foreign key go around RLS');
+  title('Pitfall 5: a view owned by a superuser and a foreign key go around RLS');
   await createRole(ROLE);
+  await createRole(VIEW_OWNER);
   const prepare = async (database, sql) => {
     // The migrations run as the superuser "postgres": it owns the tables and the view.
     await createDatabase(database, 'postgres');
@@ -107,9 +137,17 @@ await run(async () => {
   const afterIds = await prepare('view_after', AFTER);
 
   side('BEFORE', 'generated FORCE RLS policies; a plain view; payments.invoice_id REFERENCES invoices (id)');
-  const before = await probe('view_before', beforeIds);
+  const before = await probe('view_before', beforeIds, { ownedView: true });
   expectBefore(before.table.join() === 'b.1', 'the table should show tenant B only its row');
   expectBefore(before.view.length === 3, 'the view should show tenant B every row');
+  expectBefore(
+    before.owned.owned.join() === 'b.1',
+    'a plain view owned by a role subject to the policies should show tenant B only its row',
+  );
+  expectBefore(
+    before.owned.handedOver.length === 3,
+    'the same view handed to the superuser should show tenant B every row',
+  );
   expectBefore(before.missing === 'refused (23503)', 'a missing invoice should fail the key check');
   expectBefore(before.foreign === 'accepted', "a payment to tenant A's invoice should be accepted");
   expectBefore(

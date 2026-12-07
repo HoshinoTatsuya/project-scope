@@ -3,7 +3,8 @@
 # Postgres directly goes to PG_TEST_URL, through the pooler to PG_POOLER_URL, then the given
 # command runs. A test stand: the pooler checks role passwords with a query to pg_shadow (auth_query
 # under the stand superuser), the server trusts connections from the stand network (trust); the
-# pooler has one server connection per database and role — neighbours share it in turn.
+# pooler has one server connection per database and role — neighbours share it in turn
+# (PG_POOLER_POOL_SIZE changes that number, for bench/withscope-pooler-throughput.cjs).
 set -euo pipefail
 IMAGE="${PG_TEST_IMAGE:-postgres:17-alpine}"
 POOLER_IMAGE="${PG_POOLER_IMAGE:-edoburu/pgbouncer:latest}"
@@ -45,7 +46,7 @@ auth_file = /etc/pgbouncer/userlist.txt
 auth_user = test
 auth_query = SELECT usename, passwd FROM pg_shadow WHERE usename = \$1
 pool_mode = transaction
-default_pool_size = 1
+default_pool_size = ${PG_POOLER_POOL_SIZE:-1}
 max_client_conn = 200
 ignore_startup_parameters = extra_float_digits
 admin_users = test

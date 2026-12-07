@@ -6,13 +6,14 @@
 # runs every repro/[0-9]*.mjs one after the other and removes the containers. Exits non-zero if any
 # script failed: either its BEFORE side no longer reproduces or its AFTER side does not hold.
 #
-# REPRO_PG_IMAGE (default postgres:17-alpine) and REPRO_POOLER_IMAGE (default
-# edoburu/pgbouncer:latest) choose the images; REPRO_SKIP_BUILD=1 skips `pnpm install` and
-# `pnpm build` when the package is already built.
+# REPRO_PG_IMAGE (default postgres:17.12-alpine) and REPRO_POOLER_IMAGE (default edoburu/pgbouncer
+# with PgBouncer 1.26.1, pinned by digest) choose the images; the
+# first line of the output prints the versions the run actually got. REPRO_SKIP_BUILD=1 skips
+# `pnpm install` and `pnpm build` when the package is already built.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-PG_IMAGE="${REPRO_PG_IMAGE:-postgres:17-alpine}"
-POOLER_IMAGE="${REPRO_POOLER_IMAGE:-edoburu/pgbouncer:latest}"
+PG_IMAGE="${REPRO_PG_IMAGE:-postgres:17.12-alpine}"
+POOLER_IMAGE="${REPRO_POOLER_IMAGE:-edoburu/pgbouncer@sha256:8638aa563607256d3c7440437534195f1066a92b68015d89ae9d6b935b444a6d}"
 TAG="project-scope-repro-$$"
 NET="${TAG}-net"
 PG="${TAG}-pg"

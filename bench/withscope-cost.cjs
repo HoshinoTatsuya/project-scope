@@ -8,15 +8,19 @@
  * - `withScope` with `transactionPooler: true` (no connection reset; BEGIN and COMMIT carry a
  *   read of `pg_settings`).
  *
- * For each variant: the statements it sends (every `pg` `Client#query` call of one run, printed),
- * then the time of one whole transaction on the client side — the median and p95 of 2000 runs after
- * 200 warm-up runs, one variant after the other.
+ * For each variant: the round trips it makes (every `pg` `Client#query` call of one run, printed
+ * with its text: in pooler mode BEGIN and COMMIT each travel together with a second statement, the
+ * session probe, in one call), then the time of one whole transaction on the client side: the median
+ * and p95 of 2000 runs after 200 warm-up runs. The variants are interleaved: every run executes each
+ * variant once, in an order rotated by the run number, so that a busy moment of the machine falls on
+ * all of them alike. The load average is printed before and after.
  *
  * Run: `pnpm build && scripts/with-postgres.sh node bench/withscope-cost.cjs`
  * (a superuser PG_TEST_URL is needed: the database and the role are created and removed).
  */
 const { randomUUID } = require('node:crypto');
 const { readFileSync } = require('node:fs');
+const { loadavg } = require('node:os');
 const { dirname, join } = require('node:path');
 const pg = require('pg');
 const { eq, sql } = require('drizzle-orm');
@@ -96,6 +100,7 @@ async function main() {
         warmup: WARMUP,
         runs: RUNS,
         connections: 1,
+        loadavg: loadavg().map((value) => Number(value.toFixed(2))),
       }),
     );
     const scope = defineProjectScope({
@@ -137,7 +142,7 @@ async function main() {
       'withScope, transactionPooler: true': () => withScope(db, scope, A, work, { transactionPooler: true }),
     };
 
-    console.log('--- statements per transaction (one select of work)');
+    console.log('--- round trips per transaction (one select of work)');
     for (const [label, run] of Object.entries(variants)) {
       const rows = await run();
       if (rows.length !== 2) {
@@ -148,29 +153,36 @@ async function main() {
       const sent = log;
       log = null;
       console.log(
-        JSON.stringify({ label, statements: sent.length, sent: sent.map((s) => s.replace(/\s+/g, ' ').slice(0, 160)) }),
+        JSON.stringify({ label, roundTrips: sent.length, sent: sent.map((s) => s.replace(/\s+/g, ' ').slice(0, 160)) }),
       );
     }
 
-    console.log(`--- time of one transaction, ${RUNS} runs after ${WARMUP} warm-up runs, one connection`);
-    for (const [label, run] of Object.entries(variants)) {
-      for (let i = 0; i < WARMUP; i += 1) {
+    console.log(`--- time of one transaction, ${RUNS} runs after ${WARMUP} warm-up runs, one connection, interleaved`);
+    const entries = Object.entries(variants);
+    for (let i = 0; i < WARMUP; i += 1) {
+      for (const [, run] of entries) {
         await run();
       }
-      const times = [];
-      for (let i = 0; i < RUNS; i += 1) {
+    }
+    const times = entries.map(() => []);
+    for (let i = 0; i < RUNS; i += 1) {
+      for (let k = 0; k < entries.length; k += 1) {
+        const index = (i + k) % entries.length;
         const start = process.hrtime.bigint();
-        await run();
-        times.push(Number(process.hrtime.bigint() - start) / 1e6);
+        await entries[index][1]();
+        times[index].push(Number(process.hrtime.bigint() - start) / 1e6);
       }
+    }
+    for (const [index, [label]] of entries.entries()) {
       console.log(
         JSON.stringify({
           label,
-          medianMs: Number(quantile(times, 0.5).toFixed(3)),
-          p95Ms: Number(quantile(times, 0.95).toFixed(3)),
+          medianMs: Number(quantile(times[index], 0.5).toFixed(3)),
+          p95Ms: Number(quantile(times[index], 0.95).toFixed(3)),
         }),
       );
     }
+    console.log(JSON.stringify({ loadavg: loadavg().map((value) => Number(value.toFixed(2))) }));
   } finally {
     await pool.end();
     await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);

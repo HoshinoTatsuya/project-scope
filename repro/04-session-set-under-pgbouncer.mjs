@@ -65,6 +65,10 @@ await run(async () => {
     'BEFORE',
     '"SET app.tenant_id = ..." at the start of a request, the generated FORCE RLS policy in place',
   );
+  // The application starts first: no request has run yet, so no server connection holds a session
+  // value, and the startup check has nothing to see. It cannot see code that sends a session SET.
+  const startupReady = await request((pool) => readiness(pool, scope));
+  line(`assertScopeReady at startup, before any request: ${describeReadiness(startupReady)}`);
   const tenantA = await request(async (pool) => {
     await pool.query(`SET ${SETTING} = '${TENANT.a}'`);
     return readOf(await pool.query(READ));
@@ -74,18 +78,19 @@ await run(async () => {
   line(
     `next request, no tenant set (server pid ${leaked.pid}): app.tenant_id = ${leaked.value}, reads ${rowsText(leaked.bodies)}`,
   );
-  expectBefore(leaked.pid === tenantA.pid, 'both requests should share one server connection');
-  expectBefore(leaked.bodies.join() === 'a.1,a.2', "the next request should read tenant A's rows");
-
-  side(
-    'AFTER',
-    'withScope(db, scope, tenant, work, { transactionPooler: true }); assertScopeReady at startup',
-  );
   const leakedReady = await request((pool) => readiness(pool, scope));
   line(
-    `assertScopeReady through the pooler while the session value is there: ${describeReadiness(leakedReady)}`,
+    `assertScopeReady again, while the session value sits on the server connection: ${describeReadiness(leakedReady)}`,
   );
+  expectBefore(
+    startupReady === 'ready',
+    'the startup check should pass before any request: a session SET that has not run is invisible to it',
+  );
+  expectBefore(leaked.pid === tenantA.pid, 'both requests should share one server connection');
+  expectBefore(leaked.bodies.join() === 'a.1,a.2', "the next request should read tenant A's rows");
   await request((pool) => pool.query(`RESET ${SETTING}`));
+
+  side('AFTER', 'withScope(db, scope, tenant, work, { transactionPooler: true })');
   const scoped = await request((pool) =>
     withScope(
       drizzle({ client: pool }),

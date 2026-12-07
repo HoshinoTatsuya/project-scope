@@ -32,15 +32,17 @@ export const listInvoices = (pool: Pool, tenantId: string) =>
   withScope(drizzle({ client: pool }), tenants, tenantId, (tx) => tx.select().from(invoices));
 ```
 
-Call `assertScopeReady(pool, tenants)` at startup: it refuses to start on any of the
-[pitfalls below](#rls-pitfalls-checked-at-startup).
+Call `assertScopeReady(pool, tenants)` at startup: it refuses to start on pitfalls 1, 2, 3 and 5
+[below](#rls-pitfalls-checked-at-startup). Pitfall 4 is a property of code, not of the catalog: the check sees a
+session `SET` only if its value already sits on the connection the check gets, and the guard for it is
+`withScope`.
 
 ## Why not X?
 
 | Instead of project-scope | What it does better | What it leaves to you |
 |---|---|---|
 | a `WHERE tenant_id = …` in every query | no roles, policies or database features; the planner sees the filter; works on any database and behind any pooler | one query, report or script that misses it reads or changes other tenants' rows, and nothing in the database stops it. This package keeps your `WHERE` and adds the database check behind it |
-| hand-written policies ([`CREATE POLICY`](https://www.postgresql.org/docs/current/ddl-rowsecurity.html)) | no dependency; any policy shape, including per-user policies | the [pitfalls below](#rls-pitfalls-checked-at-startup): the table owner and superusers bypass the policies, a policy written to tolerate a missing context returns every row, a session `SET` outlives the transaction, views and foreign keys go around RLS. Postgres does not re-check any of it for you |
+| hand-written policies ([`CREATE POLICY`](https://www.postgresql.org/docs/current/ddl-rowsecurity.html)) | no dependency; any policy shape, including per-user policies | the [pitfalls below](#rls-pitfalls-checked-at-startup): the table owner and superusers bypass the policies, a policy written to tolerate a missing context returns every row, a session `SET` outlives the transaction, a view owned by a superuser and foreign keys go around RLS. Postgres does not re-check any of it for you |
 | [Supabase-style RLS](https://supabase.com/docs/guides/database/postgres/row-level-security) with `auth.uid()` | the policy knows the user, not only the tenant, so it is authorization as well; built for clients that query the database directly with the user's JWT | from your own backend something has to set the JWT claims for each transaction (the [drizzle RLS docs](https://orm.drizzle.team/docs/rls) show a wrapper that calls `set_config(…, true)` for it); `auth.uid()` is `null` for a JWT without `sub`; the secret key's `service_role` has `bypassrls`; views bypass RLS unless `security_invoker = true` (all four from the Supabase page). This package is for server code on node-postgres and does not know users: authorization stays yours |
 | drizzle's own RLS support (`pgPolicy`, `.enableRLS()`; [docs](https://orm.drizzle.team/docs/rls)) | the policies live next to the table and drizzle-kit generates them | `FORCE ROW LEVEL SECURITY` and `REVOKE TRUNCATE` (the drizzle RLS page does not mention FORCE; the migration gate flags the drizzle-kit form without it, [`migration-scope-violations.spec.ts`](src/gate/migration-scope-violations.spec.ts)), and setting the context. `scopePgPolicies(scope)` gives you the same policies as drizzle objects |
 
@@ -81,9 +83,19 @@ superuser rights that owns the tables (the strictest layout).
    value found at startup is `context-outside-transaction` ("a scope context outside a transaction …" in
    `assert-scope-ready.db.spec.ts`), and under a real PgBouncer a session `set_config` inside the work is refused
    before it is sent ([`pgbouncer.pooler.spec.ts`](src/context/pgbouncer.pooler.spec.ts), `pnpm test:pgbouncer`).
-5. **Views and foreign keys go around RLS.** A view runs with its owner's rights unless `security_invoker = true`
-   (PostgreSQL 15+), and "Referential integrity checks, such as unique or primary key constraints and foreign key
-   references, always bypass row security" ([Postgres docs](https://www.postgresql.org/docs/current/ddl-rowsecurity.html)).
+   The startup check cannot see code: at startup no request has run yet, so it answers `ready` for an application
+   that sends a session `SET` with every request ([`repro/04`](repro/04-session-set-under-pgbouncer.mjs) shows
+   both answers). The guard for that code is `withScope`, and only for the work that runs inside it; a `SET` sent
+   through the pool outside `withScope` is invisible to the package. PgBouncer can close it on its side:
+   [`server_reset_query_always = 1`](https://www.pgbouncer.org/config.html) runs `server_reset_query` (by default
+   `DISCARD ALL`) after every transaction, at the cost of a statement per transaction and of all session state.
+5. **A view owned by a role that bypasses RLS, and foreign keys, go around RLS.** A view runs with its owner's
+   rights unless `security_invoker = true` (PostgreSQL 15+): owned by a superuser (migrations often run as one) it
+   shows every row, owned by a role that is subject to the policies it filters, until `ALTER VIEW … OWNER TO` hands
+   it to another role ([`repro/05`](repro/05-view-and-foreign-key.mjs) shows all three). That is why the check
+   refuses every non-invoker view over scope data that the session role does not own, whoever owns it now. And
+   "Referential integrity checks, such as unique or primary key constraints and foreign key references, always
+   bypass row security" ([Postgres docs](https://www.postgresql.org/docs/current/ddl-rowsecurity.html)).
    `assertScopeReady` reports `view-not-invoker` (a chain of views is judged as a whole), `materialized-view`, and
    `foreign-key-across-scopes` for a foreign key between scope tables without the scope column pair
    ([`catalog.db.spec.ts`](src/ready/catalog.db.spec.ts)).
@@ -476,10 +488,23 @@ Not provided — by design:
 - **not a replacement for `WHERE`**: keep the filter (intent and planner);
 - **not a defence against the schema owner or malice**: an owner can disable RLS; the migration gate reads text;
   run migrations and the application under different roles where possible;
+- **not a defence against SQL injection or code that runs arbitrary SQL**: the scope id is a custom setting, and
+  any statement in the session can `set_config` another scope without any privilege. The policy stops a query
+  that forgot its `WHERE`, not SQL written to read another scope; `withScope` catches a context left changed at
+  the end of the work, not one changed and set back. Bind every value as a parameter; where SQL injection is the
+  threat, a login role per scope with a policy on `current_user` is the model that SQL in the session cannot
+  switch;
+- **a point-in-time check**: `assertScopeReady` judges the catalog at the moment it runs. A migration applied
+  while the application runs (a plain view, `NO FORCE`, a `GRANT TRUNCATE`) is not seen until the next check: run
+  it after every migration (a post-migration step, or the readiness probe of the next deployment), not only at
+  process start;
 - **existence of other scopes' rows can leak through uniqueness and foreign keys** (`23505`, `23503`): use
   unpredictable keys (uuid) or keys with the scope column, foreign keys by the scope column pair;
 - channels that do not go through table rows: copy triggers into shared tables, `pg_notify`, `pg_stat_activity`
   query texts under the same role (pass values as parameters), logical replication and `pg_dump` as superuser;
+  planner estimates (`EXPLAIN` of a query for another scope's id shows that scope's row count from the
+  statistics, although `pg_stats` shows the session nothing); a sequence shared by all scopes (a `serial` id
+  tells a scope how many rows the others inserted: use uuid keys);
 - behind PgBouncer in transaction mode temporary tables of the work must be `ON COMMIT DROP` (pg-runtime refuses
   other forms before sending);
 - your own `app.*` settings set with `SET` on connect are not restored after a scope transaction — set them in the
@@ -500,44 +525,67 @@ Fails closed everywhere:
 
 ## Cost
 
-Both scripts are in [`bench/`](bench); rerun them before you rely on a line. Machine for every number below: Apple
-M4, macOS 27.0.1, Docker 29.9.3, PostgreSQL 17.11 (`postgres:17-alpine` in Docker, started by
-`scripts/with-postgres.sh`), Node.js 24.22.1, 2026-12-07.
+The three scripts are in [`bench/`](bench); rerun them before you rely on a line. Machine for every number below:
+Apple M4, macOS 27.0.1, Docker 29.9.3, PostgreSQL 15.20 (`postgres:15-alpine` in Docker), Node.js 24.22.1,
+the package code of 0.4.2 (0.4.3 changes no package code), pg-runtime 0.11.0, drizzle-orm 0.45.2, pg 8.18.0,
+2026-12-07. The machine was busy: each script
+prints the load average before and after, and the numbers are ranges over three runs, not one.
 
-**One transaction.** `withScope` sends more statements than a transaction written by hand
-([`bench/withscope-cost.cjs`](bench/withscope-cost.cjs): one query of work, a drizzle `select` of 2 rows; one pool
-connection, no pooler in between; the statements of one run counted at `pg`'s `Client#query`; the time of the whole
-transaction on the client, 2,000 runs after 200 warm-up runs; project-scope 0.4.2, pg-runtime 0.11.0, drizzle-orm
-0.45.2, pg 8.18.0):
+**One transaction.** `withScope` makes more round trips than a transaction written by hand
+([`bench/withscope-cost.cjs`](bench/withscope-cost.cjs), started by `scripts/with-postgres.sh`: one query of work,
+a drizzle `select` of 2 rows; one pool connection, no pooler in between; the round trips of one run counted at
+`pg`'s `Client#query`; the time of the whole transaction on the client, 2,000 runs after 200 warm-up runs, the
+variants interleaved; three runs, load average 5 to 12 at their start):
 
-| Transaction | Statements | Median | p95 |
+| Transaction | Round trips | Median | p95 |
 |---|---|---|---|
-| by hand: drizzle's `db.transaction`, `set_config(…, true)` first | 4: BEGIN, `set_config`, the query, COMMIT | 0.723 ms | 1.008 ms |
-| `withScope` | 7: also the check that the work kept the context, the reset of the scope settings before COMMIT and the connection reset after it | 1.237 ms | 1.533 ms |
-| `withScope`, `transactionPooler: true` | 6: no connection reset (it would land on another client's server connection), but BEGIN and COMMIT each carry a read of `pg_settings` that catches session state left by the work | 2.702 ms | 4.951 ms |
+| by hand: drizzle's `db.transaction`, `set_config(…, true)` first | 4: BEGIN, `set_config`, the query, COMMIT | 0.80–1.03 ms | 1.05–2.41 ms |
+| `withScope` | 7: also the check that the work kept the context, the reset of the scope settings before COMMIT and the connection reset after it (a batch of statements in one round trip) | 1.38–1.77 ms | 1.77–3.53 ms |
+| `withScope`, `transactionPooler: true` | 6, carrying 8 statements: no connection reset (it would land on another client's server connection), but BEGIN and COMMIT each travel with pg-runtime's session probe, which reads `pg_settings`, `pg_depend`, `pg_cursors`, `pg_prepared_statements`, `pg_listening_channels()` and `pg_locks` | 2.27–3.02 ms | 3.05–4.96 ms |
 
-The machine was busy during these runs (load average between 8 and 11). Two more runs right after gave medians of
-0.826 / 1.423 / 2.946 ms and 0.697 / 1.227 / 3.347 ms; the pooler line varies most. An earlier run the same day
-with project-scope 0.4.1 and pg-runtime 0.10.0 gave 0.70 / 1.25 / 2.16 ms. Over a network each extra statement
-costs one more round trip.
+In every run `withScope` took 1.7 times as long as the transaction by hand and the pooler mode 2.8 to 2.9 times.
+The pooler mode makes one round trip fewer than the default mode and is still slower: its extra cost is the
+server-side work of the probe, not round trips.
 
-**The policy** ([`bench/policy-cost.cjs`](bench/policy-cost.cjs), run at 08:08 UTC: 1,000,000 rows in 1,000
-scopes, a B-tree on the scope column, the application role without superuser rights; the server execution time
-from `EXPLAIN (ANALYZE)`, 300 queries per line, each for a different scope):
+**Behind PgBouncer** ([`bench/withscope-pooler-throughput.cjs`](bench/withscope-pooler-throughput.cjs), started
+by `PG_POOLER_POOL_SIZE=8 scripts/with-pgbouncer.sh`: PgBouncer 1.26.1 in transaction mode with 8 server
+connections, 16 and 64 clients, 5 s per variant after a 1 s warm-up, three rounds; load average 6 at the start, 11
+at the end; committed transactions per second, the range over the rounds):
+
+| Transaction through PgBouncer | 16 clients | 64 clients |
+|---|---|---|
+| by hand: drizzle's `db.transaction` | 3,728–4,139 | 3,773–4,105 |
+| `withScope`, `transactionPooler: true` | 1,412–1,470 | 1,002–1,442 |
+| by hand on a bare `pg` client | 4,404–4,487 | 4,098–4,203 |
+| the same with the session probe in BEGIN and COMMIT | 1,886–1,974 | 1,895–1,954 |
+
+The pooler mode commits about 2.7 times fewer transactions per second than a transaction by hand (the 1,002 is one
+round at a load average of 11); a first run with only those two variants gave 3,836–4,048 against 1,331–1,526. The
+probe is most of it: alone it takes a bare transaction from about 4,400 to about 1,900 per second. If your pooled
+workload runs near the database's limit, measure before adopting the pooler mode. Over a network each extra round
+trip adds its latency on top.
+
+**The policy** ([`bench/policy-cost.cjs`](bench/policy-cost.cjs), started by `scripts/with-postgres.sh`: two
+copies of a table of 1,000,000 rows in 1,000 scopes with a B-tree on the scope column, one without RLS and one with
+`scopePolicySql`, both `VACUUM (ANALYZE)`d before the first query, so an Index Only Scan reads no heap pages; the
+application role without superuser rights; the server execution time from `EXPLAIN (ANALYZE)`, 300 queries per
+line, each for a different scope, the lines interleaved; three runs, load average 5 to 7):
 
 | Query | Plan | Rows | Median | p95 |
 |---|---|---|---|---|
-| RLS off, `count(*)` with `WHERE` | Aggregate → Index Only Scan | 1 (of 1000) | 0.115 ms | 0.143 ms |
-| RLS off, first page of 50 with `WHERE` | Limit → Sort → Index Scan | 50 | 0.091 ms | 0.110 ms |
-| policy and a `WHERE` on the same scope | Aggregate → Result → Index Only Scan | 1 | 0.146 ms | 0.182 ms |
-| policy, `count(*)` without `WHERE` | Aggregate → Index Only Scan | 1 | 0.097 ms | 0.127 ms |
-| policy, first page of 50 without `WHERE` | Limit → Sort → Index Scan | 50 | 0.093 ms | 0.117 ms |
-| policy, no context, `count(*)` | Aggregate → Index Only Scan (condition NULL) | 0 counted | 0.009 ms | 0.017 ms |
+| RLS off, `count(*)` with `WHERE scope = $1` | Aggregate → Index Only Scan | 1 (of 1000) | 0.097–0.109 ms | 0.147–0.274 ms |
+| policy, the same `count(*)` with `WHERE scope = $1` | Aggregate → Result → Index Only Scan | 1 | 0.134–0.146 ms | 0.175–0.333 ms |
+| policy, `count(*)` without `WHERE` | Aggregate → Index Only Scan | 1 | 0.081–0.091 ms | 0.128–0.173 ms |
+| RLS off, first page of 50 with `WHERE` | Limit → Sort → Index Scan | 50 | 0.122–0.133 ms | 0.194–0.238 ms |
+| policy, the same page with `WHERE` | Limit → Sort → Result → Index Scan | 50 | 0.208–0.219 ms | 0.313–0.440 ms |
+| policy, first page of 50 without `WHERE` | Limit → Sort → Index Scan | 50 | 0.118–0.131 ms | 0.207–0.358 ms |
+| policy, no context, `count(*)` | Aggregate → Index Only Scan (condition NULL) | 0 counted | 0.015–0.019 ms | 0.031–0.065 ms |
 
 The policy expression is STABLE (`current_setting`) and becomes the index condition, so a query that forgot `WHERE`
-gets the same index plan as one with it. Policy plus filter cost 0.031 ms more at the median than the filter alone
-(0.146 − 0.115: one more Result node that checks the same condition). Without an index on the scope column every
-query would scan the whole table: the index (or a composite index led by the column) is mandatory.
+gets the same index plan as a filtered query without RLS. The recommended mode, the filter kept and the policy
+behind it, costs about a third more than the filter alone for the count and about 0.09 ms more for the page: one
+more Result node that checks the scope against the setting. Without an index on the scope column every query would
+scan the whole table: the index (or a composite index led by the column) is mandatory.
 
 ## Adopting existing tables
 
@@ -570,7 +618,9 @@ The API of this package is the same on both lines.
 
 - Node.js ≥ 24.
 - PostgreSQL 15, 16, 17, 18 (the full suite runs on each); real PgBouncer in transaction mode in front of 15–18;
-  hot standby on 16–18. Below 15 there is no `security_invoker` for views. Odyssey is not tested.
+  hot standby on 16–18. Below 15 there is no `security_invoker` for views. PostgreSQL 19 (released 2026-11-19) is
+  not tested yet. Run a current minor: 15.20, 16.16, 17.12 and 18.7 fix RLS-related vulnerabilities
+  ([17.12 release notes](https://www.postgresql.org/docs/release/17.12/)). Odyssey is not tested.
 - `@hoshinotatsuya/pg-runtime` 0.7.1+ (0.10.0+ with drizzle-orm 1.0), `drizzle-orm` 0.45.x or 1.0
   ([table above](#requirements-drizzle-orm-045-and-10)), `pg` 8.18+.
 

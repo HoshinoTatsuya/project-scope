@@ -1,6 +1,8 @@
 // Pitfall 2: an isolation suite run as a superuser is green for the wrong reason.
 // A superuser (and any BYPASSRLS role) is never subject to RLS, so the suite passes whether the
-// application sets the tenant correctly or not, and whether the table has RLS at all.
+// application sets the tenant correctly or not, and whether the table has RLS at all. The AFTER side
+// also shows that three tests with WHERE stay green without RLS under the application role too: only
+// a test that runs a query without WHERE as another tenant tests the isolation itself.
 import { defineProjectScope, scopePolicySql, withScope } from '@hoshinotatsuya/project-scope';
 import { drizzle } from 'drizzle-orm/node-postgres';
 
@@ -27,6 +29,8 @@ const scope = defineProjectScope({
 
 const bodiesOf = (result) => result.rows.map((row) => row.body);
 const LIST = 'SELECT body FROM invoices WHERE tenant_id = $1 ORDER BY body';
+/** The query that forgot its filter: the one RLS is there for. */
+const LIST_FORGOTTEN_WHERE = 'SELECT body FROM invoices ORDER BY body';
 const CREATE = "INSERT INTO invoices (tenant_id, body) VALUES ($1, 'b.new')";
 
 /**
@@ -53,10 +57,17 @@ const scoped = {
     withScope(db, scope, tenant, async (_tx, client) => {
       await client.query(CREATE, [tenant]);
     }),
+  listForgottenWhere: ({ db }, tenant) =>
+    withScope(db, scope, tenant, async (_tx, client) => bodiesOf(await client.query(LIST_FORGOTTEN_WHERE))),
 };
 
-/** The isolation suite of the application: three tests, each `true` when green. */
-const suite = async (repository, connection, database) => {
+/**
+ * The isolation suite of the application: three tests, each `true` when green. Every one of them
+ * queries with `WHERE tenant_id = $1`, so it passes whether the policy works or not. With
+ * `forgottenWhere` the suite gets one more test, the only one that tests the isolation itself:
+ * tenant B runs the query without WHERE and must read its own row only.
+ */
+const suite = async (repository, connection, database, { forgottenWhere = false } = {}) => {
   const tests = [
     async () => (await repository.list(connection, TENANT.a)).join() === 'a.1,a.2',
     async () => (await repository.list(connection, TENANT.b)).join() === 'b.1',
@@ -65,6 +76,14 @@ const suite = async (repository, connection, database) => {
       return true;
     },
   ];
+  if (forgottenWhere) {
+    // Before the create test, which adds a second row of tenant B until the cleanup below.
+    tests.splice(
+      2,
+      0,
+      async () => (await repository.listForgottenWhere(connection, TENANT.b)).join() === 'b.1',
+    );
+  }
   let green = 0;
   for (const test of tests) {
     green += (await test().catch(() => false)) ? 1 : 0;
@@ -111,13 +130,36 @@ await run(async () => {
   line(`as a BYPASSRLS role:           ${describeReadiness(bypassReady)}`);
   const appReady = await readiness(app.pool, scope);
   line(`as the application role:       ${describeReadiness(appReady)}`);
+  const row = (label, value) => line(`${label.padEnd(52)} ${value}`);
   const scopedGreen = await suite(scoped, app, 'suite_rls');
-  line(`suite on withScope, application role: ${scopedGreen} tests green`);
+  row('suite on withScope, application role:', `${scopedGreen} tests green`);
+  const appNoRls = connectionOf(poolOf('suite_no_rls', 'suite_app'));
+  const scopedNoRlsGreen = await suite(scoped, appNoRls, 'suite_no_rls');
+  row('same suite, table without any RLS:', `${scopedNoRlsGreen} tests green (every query has its WHERE)`);
+  const forgottenGreen = await suite(scoped, app, 'suite_rls', { forgottenWhere: true });
+  row("+ tenant B's query without WHERE must read only b.1:", `${forgottenGreen} tests green`);
+  const forgottenNoRlsGreen = await suite(scoped, appNoRls, 'suite_no_rls', { forgottenWhere: true });
+  row(
+    '+ the same four tests, table without any RLS:',
+    `${forgottenNoRlsGreen} tests green (the new test is red)`,
+  );
   expectAfter(refusedWith(superuserReady, 'superuser'), 'a superuser pool should be refused with superuser');
   expectAfter(refusedWith(bypassReady, 'bypass-rls'), 'a BYPASSRLS pool should be refused with bypass-rls');
   expectAfter(appReady === 'ready', 'the application role should be ready');
   expectAfter(
     scopedGreen === '3/3',
     'the withScope repository should pass the suite under the application role',
+  );
+  expectBefore(
+    scopedNoRlsGreen === '3/3',
+    'the three tests with WHERE should stay green on a table without RLS: they do not test the isolation',
+  );
+  expectAfter(
+    forgottenGreen === '4/4',
+    'the forgotten-WHERE test should be green under the policy: tenant B reads only b.1',
+  );
+  expectAfter(
+    forgottenNoRlsGreen === '3/4',
+    'the forgotten-WHERE test should be red on a table without RLS: it is the test of the isolation',
   );
 });
