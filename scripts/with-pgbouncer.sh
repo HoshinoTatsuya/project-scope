@@ -6,8 +6,9 @@
 # pooler has one server connection per database and role — neighbours share it in turn
 # (PG_POOLER_POOL_SIZE changes that number, for bench/withscope-pooler-throughput.cjs).
 set -euo pipefail
-IMAGE="${PG_TEST_IMAGE:-postgres:17-alpine}"
-POOLER_IMAGE="${PG_POOLER_IMAGE:-edoburu/pgbouncer:latest}"
+# Pinned images, as in repro/run.sh: a floating tag would make a run unrepeatable. PG_TEST_IMAGE picks another.
+IMAGE="${PG_TEST_IMAGE:-postgres:17.12-alpine}"
+POOLER_IMAGE="${PG_POOLER_IMAGE:-edoburu/pgbouncer@sha256:8638aa563607256d3c7440437534195f1066a92b68015d89ae9d6b935b444a6d}"
 TAG="project-scope-pooler-$$"
 NET="${TAG}-net"
 PG="${TAG}-pg"

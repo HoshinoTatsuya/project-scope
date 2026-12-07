@@ -43,6 +43,9 @@ import { viewIsInvoker } from './view-is-invoker';
  *   over scope data or a view without `security_invoker`; a rule on
  *   scope data; a foreign key to a scope table without a pair of scope columns;
  *   extra or unexplained allowances;
+ * - a data change of a forced scope table in a migration (`UPDATE`, `DELETE`, `MERGE` on it, an `INSERT`
+ *   that reads it) without a `dataMigrations` entry: run by a role subject to the policies and without a
+ *   scope context, it changes or reads zero rows and reports no error;
  * - right away: a GRANT of the cross-scope access role or of a built-in role of access to server
  *   files, BYPASSRLS/SUPERUSER of a role, SECURITY DEFINER over scope tables,
  *   and what the parser certainly reads differently from the server: the elements of
@@ -73,7 +76,9 @@ export function migrationScopeViolations(
   const routines = new Map<string, RoutineFacts>();
   const adoptedLater = options.adoptedLater ?? {};
   const notScoped = options.notScoped ?? {};
+  const dataMigrations = options.dataMigrations ?? {};
   const usedAdopted = new Set<string>();
+  const usedDataMigrations = new Set<string>();
   const usedNotScoped = new Set<string>();
   const predicate = policyTail(scopePredicateSql(scope));
   const maintenancePredicate = policyTail(maintenancePredicateSql(scope));
@@ -212,7 +217,13 @@ export function migrationScopeViolations(
   violations.push(
     ...allowanceProblems('adoptedLater', adoptedLater, null).reasons,
     ...allowanceProblems('notScoped', notScoped, null).reasons,
+    ...allowanceProblems('dataMigrations', dataMigrations, null).reasons,
   );
+  /** A scope table under ENABLE and FORCE at this point of the history: its rows follow the policies even for the owner. */
+  const forcedScope = (name: string): boolean => {
+    const state = states.get(name);
+    return state?.scoped === true && state.rls && state.force;
+  };
 
   for (const file of files) {
     const becameScoped = new Set<string>();
@@ -286,6 +297,26 @@ export function migrationScopeViolations(
           `${file.name}: ${masked.split(' ')[0]?.toUpperCase()} in a migration — the gate does not model a rollback, and a protection removed or enabled in the rolled back part would be read wrongly`,
         );
         continue;
+      }
+      const change = MIGRATION_STATEMENT.dataChange.exec(masked);
+      if (change !== null) {
+        const command = (change[1] ?? '').toUpperCase();
+        // An INSERT writes its target (a write without a context is refused loudly, 42501) and reads the rest.
+        const read = command === 'INSERT' ? masked.replace(MIGRATION_STATEMENT.insertTarget, ' ') : masked;
+        const tables = [
+          ...new Set((read.match(anyName) ?? []).map(sqlObjectName).filter(forcedScope)),
+        ].sort();
+        if (tables.length > 0) {
+          if (Object.hasOwn(dataMigrations, file.name)) {
+            usedDataMigrations.add(file.name);
+          } else {
+            violations.push(
+              `${file.name}: ${command} ${command === 'INSERT' ? 'reads' : 'on'} ${tables.join(', ')} after FORCE ROW LEVEL SECURITY — ` +
+                `run by a role subject to the policies and without a scope context it ${command === 'INSERT' ? 'reads' : 'changes'} zero rows and reports no error; ` +
+                'run it under a role that bypasses RLS or with the context of each scope, check the row counts, and add the file to dataMigrations with a reason',
+            );
+          }
+        }
       }
       const create = MIGRATION_STATEMENT.createTable.exec(masked);
       if (create !== null) {
@@ -809,6 +840,7 @@ export function migrationScopeViolations(
   violations.push(
     ...allowanceProblems('adoptedLater', adoptedLater, usedAdopted).unused,
     ...allowanceProblems('notScoped', notScoped, usedNotScoped).unused,
+    ...allowanceProblems('dataMigrations', dataMigrations, usedDataMigrations).unused,
   );
   return { violations, scopedTables: scopedTables.sort(), usedNotScoped: [...usedNotScoped].sort() };
 }

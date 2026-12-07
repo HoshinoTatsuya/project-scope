@@ -7,7 +7,8 @@ set -euo pipefail
 if [[ -n "${PG_TEST_URL:-}" ]]; then
   exec "$@"
 fi
-IMAGE="${PG_TEST_IMAGE:-postgres:17-alpine}"
+# Pinned images, as in repro/run.sh: a floating tag would make a run unrepeatable. PG_TEST_IMAGE picks another.
+IMAGE="${PG_TEST_IMAGE:-postgres:17.12-alpine}"
 NAME="project-scope-test-$$"
 docker run -d --rm --name "${NAME}" -e POSTGRES_PASSWORD=test -e POSTGRES_USER=test \
   -p 127.0.0.1:0:5432 "${IMAGE}" >/dev/null

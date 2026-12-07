@@ -2,6 +2,7 @@ import {
   CommitRolledBackError,
   PoolerIncompatibleError,
   SESSION_BASELINE,
+  SessionStateLeakError,
   TransactionClientMisuseError,
   transactionKeepingFailure,
 } from '@hoshinotatsuya/pg-runtime';
@@ -616,6 +617,66 @@ describeDb('scope isolation under the application role [PG_TEST_URL required]', 
         )
       ).rows[0]?.value,
     ).toBe('');
+  });
+
+  it('transactionPooler with sessionStateCheck: false drops the session probe only: the scope stays transaction-local, the text filter still refuses, session state past the filter is no longer reported', async () => {
+    const single = database.pool('app', 1);
+    const db = drizzle({ client: single });
+    const noProbe = { transactionPooler: true, sessionStateCheck: false } as const;
+    const inWork = await withScope(
+      db,
+      scope,
+      PROJECT.a,
+      async (_tx, client) => {
+        await client.query(sessionSetByExecute('app.project_id', PROJECT.a));
+        const { rows } = await client.query<{ value: string }>(
+          "SELECT current_setting('app.project_id') AS value",
+        );
+        return rows[0]?.value;
+      },
+      noProbe,
+    );
+    // The value was set past the filter (otherwise the next line would prove nothing) and did not stay on the connection.
+    expect(inWork).toBe(PROJECT.a);
+    expect(await bodiesOf(single, 'items')).toEqual([]);
+    const filtered = await rejectionOf(
+      withScope(
+        db,
+        scope,
+        PROJECT.a,
+        (_tx, client) => client.query("SELECT set_config('app.project_id', $1, false)", [PROJECT.b]),
+        noProbe,
+      ),
+    );
+    expect(filtered).toBeInstanceOf(PoolerIncompatibleError);
+    // What the probe adds: a built-in setting changed past the text filter. Reported with the probe, silent without it.
+    const searchPath = "DO $$BEGIN EXECUTE 'SET search_path TO public, pg_catalog'; END$$";
+    try {
+      const probed = await rejectionOf(
+        withScope(db, scope, PROJECT.a, (_tx, client) => client.query(searchPath), {
+          transactionPooler: true,
+        }),
+      );
+      expect(probed).toBeInstanceOf(SessionStateLeakError);
+      await single.query('RESET search_path');
+      await expect(
+        withScope(
+          db,
+          scope,
+          PROJECT.a,
+          async (_tx, client) => {
+            await client.query(searchPath);
+            return 'committed';
+          },
+          noProbe,
+        ),
+      ).resolves.toBe('committed');
+      expect(
+        (await single.query<{ path: string }>("SELECT current_setting('search_path') AS path")).rows[0]?.path,
+      ).toBe('public, pg_catalog');
+    } finally {
+      await single.query('RESET search_path');
+    }
   });
 
   it('under transactionPooler a session SET sent through tx reaches the caller as PoolerIncompatibleError itself (drizzle error in queryError), at the top level and in a nested withScope', async () => {

@@ -16,7 +16,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        postgres: ['15', '16', '17', '18']
+        # Pinned minors (a floating major tag would make a green run unrepeatable); each of them carries the
+        # RLS fixes of 2026-11-12. Bump them together with scripts/with-*.sh and repro/run.sh.
+        postgres: ['15.20', '16.16', '17.12', '18.7']
     # The suite needs a real PostgreSQL; scripts/with-postgres.sh uses PG_TEST_URL when it is set.
     services:
       postgres:
@@ -66,10 +68,7 @@ jobs:
       fail-fast: false
       matrix:
         suite: ['test:replica', 'test:pgbouncer']
-        postgres: ['16', '17', '18']
-        include:
-          - suite: 'test:pgbouncer'
-            postgres: '15'
+        postgres: ['15.20', '16.16', '17.12', '18.7']
     env:
       PG_TEST_IMAGE: postgres:${{ matrix.postgres }}-alpine
     steps:

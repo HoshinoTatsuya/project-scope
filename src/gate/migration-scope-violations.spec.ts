@@ -337,6 +337,54 @@ describe('migrationScopeViolations', () => {
     ]);
   });
 
+  it('a data change of a forced scope table needs a dataMigrations entry: under the policies without a context it touches zero rows silently', () => {
+    const created = `${CREATE_ITEMS}\n${PROTECT}\n${CREATE_PLAIN}`;
+    const tail =
+      'run by a role subject to the policies and without a scope context it changes zero rows and reports no error; ' +
+      'run it under a role that bypasses RLS or with the context of each scope, check the row counts, and add the file to dataMigrations with a reason';
+    expect(check([created, "UPDATE items SET body = 'x' WHERE body IS NULL;"]).violations).toEqual([
+      `0001_m.sql: UPDATE on items after FORCE ROW LEVEL SECURITY — ${tail}`,
+    ]);
+    expect(check([created, 'DELETE FROM "public"."items" WHERE body IS NULL;']).violations).toEqual([
+      `0001_m.sql: DELETE on items after FORCE ROW LEVEL SECURITY — ${tail}`,
+    ]);
+    expect(
+      check([created, 'MERGE INTO items USING plain ON items.id = plain.id WHEN MATCHED THEN DELETE;'])
+        .violations,
+    ).toHaveLength(1);
+    expect(
+      check([created, 'WITH gone AS (DELETE FROM items RETURNING id) SELECT count(*) FROM gone;']).violations,
+    ).toHaveLength(1);
+    // A statement that reads a scope table only in a subquery is judged too.
+    expect(
+      check([created, 'UPDATE plain SET body = (SELECT max(body) FROM items);']).violations,
+    ).toHaveLength(1);
+    expect(check([created, 'INSERT INTO plain (id, body) SELECT id, body FROM items;']).violations).toEqual([
+      `0001_m.sql: INSERT reads items after FORCE ROW LEVEL SECURITY — ${tail.replace('it changes', 'it reads')}`,
+    ]);
+    // An INSERT that only writes the scope table fails loudly without a context (42501): not judged.
+    expect(
+      check([
+        created,
+        "INSERT INTO items (project_id, body) VALUES ('11111111-1111-4111-8111-111111111111', 'seed');",
+        'INSERT INTO "items" AS i SELECT * FROM plain;',
+        'UPDATE plain SET body = NULL;',
+        "-- UPDATE items SET body = 'x';\nSELECT 1;",
+      ]).violations,
+    ).toEqual([]);
+    // Before FORCE (in the migration that creates the table, before the protection) the owner is not subject to RLS.
+    expect(check([`${CREATE_ITEMS}\nUPDATE items SET body = 'x';\n${PROTECT}`]).violations).toEqual([]);
+    // The allowance: a reason; an unneeded or a short entry is a violation.
+    const update = "UPDATE items SET body = 'x';";
+    expect(check([created, update], { dataMigrations: { '0001_m.sql': REASON } }).violations).toEqual([]);
+    expect(check([created], { dataMigrations: { '0001_m.sql': REASON } }).violations).toEqual([
+      'dataMigrations.0001_m.sql: not needed — remove the entry',
+    ]);
+    expect(check([created, update], { dataMigrations: { '0001_m.sql': 'bypassrls' } }).violations).toEqual([
+      'allowance 0001_m.sql: the reason is shorter than 20 characters — explain why',
+    ]);
+  });
+
   it('a temporary table is not judged; SQL that is not parsed is a violation, not "clean"', () => {
     expect(
       check([`${CREATE_ITEMS}\n${PROTECT}`, 'CREATE TEMP TABLE scratch (project_id uuid);']).violations,

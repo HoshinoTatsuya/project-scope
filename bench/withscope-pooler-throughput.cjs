@@ -6,11 +6,13 @@
  * `pg_prepared_statements`, `pg_listening_channels()`, `pg_locks`); this measures what that costs
  * when many transactions run at the same time, which a single connection does not show.
  *
- * One query of work, a `select` of one scope's rows (2 rows of 3), as in withscope-cost.cjs. Four
- * variants: drizzle's `db.transaction` written by hand and `withScope` with `transactionPooler: true`
- * (both through drizzle), and the same hand-written transaction on a bare `pg` client, without and
- * with pg-runtime's session probe sent together with BEGIN and with COMMIT (the probe text is read
- * from the installed pg-runtime, not copied): the last pair separates the probe from the rest.
+ * One query of work, a `select` of one scope's rows (2 rows of 3), as in withscope-cost.cjs. Five
+ * variants: drizzle's `db.transaction` written by hand, `withScope` with `transactionPooler: true`, and
+ * the same with `sessionStateCheck: false` (pg-runtime's text filter without the session probe; the scope
+ * settings are still reset before COMMIT), all three through drizzle; and the same hand-written
+ * transaction on a bare `pg` client, without and with pg-runtime's session probe sent together with BEGIN
+ * and with COMMIT (the probe text is read from the installed pg-runtime, not copied): the last pair
+ * separates the probe from the rest. session-probe-parts.cjs splits the probe itself.
  * For each concurrency (16 and 64 clients, a pg Pool of that size in front of PgBouncer) and each
  * variant: a 1 s warm-up, then 5 s of transactions; committed transactions per second and the
  * median and p95 latency of one transaction on the client. Three rounds, the variant order
@@ -159,6 +161,8 @@ async function main() {
           return work(tx);
         }),
       'withScope, transactionPooler: true': () => withScope(db, scope, A, work, { transactionPooler: true }),
+      'withScope, transactionPooler: true, sessionStateCheck: false': () =>
+        withScope(db, scope, A, work, { transactionPooler: true, sessionStateCheck: false }),
       'by hand, bare pg client': bare(pool, false),
       'by hand, bare pg client, session probe in BEGIN and COMMIT': bare(pool, true),
     });

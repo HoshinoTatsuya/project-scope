@@ -17,7 +17,7 @@ Needs Docker, Node.js 24 or newer and pnpm. The script installs and builds the p
 it by its name, `@hoshinotatsuya/project-scope`, as a consumer would), starts a throwaway `postgres:17.12-alpine`
 and PgBouncer 1.26.1 (`edoburu/pgbouncer`, pinned by digest) in transaction mode in front of it, runs the five
 scripts one after the other and removes the containers. The first line of the output prints the versions the run
-actually got. A whole run took 6 seconds here, build included, once the images were pulled.
+actually got. A whole run took 5 seconds here, build included, once the images were pulled.
 
 - `REPRO_PG_IMAGE=postgres:15-alpine sh repro/run.sh` picks another server (15 is the oldest supported, the view
   fix needs `security_invoker`); use a current minor: 15.20 and 17.12 fix RLS-related vulnerabilities
@@ -51,7 +51,7 @@ forgot `WHERE tenant_id = …`: the case RLS is there for.
 
 ## Expected output
 
-The output of `REPRO_PG_IMAGE=postgres:15-alpine sh repro/run.sh` on 7 December 2026, project-scope 0.4.3 (server pids differ
+The output of `REPRO_PG_IMAGE=postgres:15-alpine sh repro/run.sh` on 8 December 2026, project-scope 0.5.0 (server pids differ
 from run to run):
 
 ```text
@@ -68,6 +68,11 @@ AFTER   scopePolicySql(scope): ENABLE + FORCE ROW LEVEL SECURITY, same owner
   tenant A's transaction inserts a row of tenant B: refused (42501)
   a transaction with no tenant at all reads 0 rows
   assertScopeReady on the BEFORE database: refused [foreign-policy, owner-without-force, policy-missing, truncate-privilege]
+    scope isolation is not ready (4):
+      - [owner-without-force] invoices: the session role is the table owner, and there is no FORCE ROW LEVEL SECURITY: the policies do not apply to it
+      - [policy-missing] invoices: no policy scope_app_tenant_id
+      - [foreign-policy] invoices: the permissive policy tenant_isolation (USING (tenant_id = (current_setting('app.tenant_id'::text))::uuid)) applies to the role and widens access through OR
+      - [truncate-privilege] invoices: the session role has the TRUNCATE privilege: TRUNCATE does not pass policies and erases the rows of all scopes (REVOKE TRUNCATE)
   assertScopeReady on the AFTER database: ready
 
 OK: BEFORE reproduces, AFTER holds
@@ -111,12 +116,12 @@ Pitfall 4: a session SET under PgBouncer (transaction mode) hands the tenant to 
 
 BEFORE  "SET app.tenant_id = ..." at the start of a request, the generated FORCE RLS policy in place
   assertScopeReady at startup, before any request: ready
-  request of tenant A (server pid 133) reads 2 rows: a.1, a.2
-  next request, no tenant set (server pid 133): app.tenant_id = 11111111-1111-4111-8111-111111111111, reads 2 rows: a.1, a.2
+  request of tenant A (server pid 131) reads 2 rows: a.1, a.2
+  next request, no tenant set (server pid 131): app.tenant_id = 11111111-1111-4111-8111-111111111111, reads 2 rows: a.1, a.2
   assertScopeReady again, while the session value sits on the server connection: refused [context-outside-transaction]
 AFTER   withScope(db, scope, tenant, work, { transactionPooler: true })
-  withScope for tenant A (server pid 133) reads 2 rows: a.1, a.2
-  next request, no tenant set (server pid 133): app.tenant_id = '', reads 0 rows
+  withScope for tenant A (server pid 131) reads 2 rows: a.1, a.2
+  next request, no tenant set (server pid 131): app.tenant_id = '', reads 0 rows
   a session "SET app.tenant_id = '22222222-2222-4222-8222-222222222222'" inside withScope: refused (PoolerIncompatibleError)
   a session "SELECT set_config($1, $2, false)" inside withScope: refused (PoolerIncompatibleError)
   assertScopeReady through the pooler: ready

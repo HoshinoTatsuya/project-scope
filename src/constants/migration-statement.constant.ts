@@ -100,6 +100,16 @@ export const MIGRATION_STATEMENT = {
     'i',
   ),
   rollback: /^(?:ROLLBACK|ABORT)\b/i,
+  /**
+   * A data change: `[WITH …] INSERT|UPDATE|DELETE|MERGE`, by the mask. The group is the first data-changing
+   * command, which can sit in a `WITH` query (`WITH gone AS (DELETE FROM …) INSERT …`).
+   */
+  dataChange: /^(?:WITH\b.*?\b)?(INSERT|UPDATE|DELETE|MERGE)\b/i,
+  /** `INSERT INTO target [AS alias] [(columns)]`: the target, which an INSERT writes and does not read. */
+  insertTarget: new RegExp(
+    `\\bINSERT INTO ${SQL_NAME_PATTERN.qualified}(?: (?:AS )?(?!SELECT\\b|VALUES\\b|DEFAULT\\b|OVERRIDING\\b)${SQL_NAME_PATTERN.identifier})?(?: ?\\([^)]*\\))?`,
+    'i',
+  ),
   conformingStrings: /\bstandard_conforming_strings\b/i,
   unicodeEscapeClause: /\bUESCAPE\b/i,
   /** GRANT of a role (without `ON`): who gets the membership. */

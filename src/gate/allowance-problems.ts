@@ -2,13 +2,13 @@ import { MIGRATION_SCOPE_LIMITS } from '../constants/migration-scope-limits.cons
 import { visibleLength } from '../scope/visible-length';
 
 /**
- * Allowances of the gates (`notScoped`, `adoptedLater`): a reason shorter than the threshold — by
+ * Allowances of the gates (`notScoped`, `adoptedLater`, `dataMigrations`): a reason shorter than the threshold — by
  * visible characters: zero-width spaces and fillers do not add up to the threshold —
  * and an entry that was not needed (`used` is which ones were needed). One text
  * for both gates: the coverage gate merges their reports and removes repeats.
  */
 export function allowanceProblems(
-  kind: 'notScoped' | 'adoptedLater',
+  kind: 'notScoped' | 'adoptedLater' | 'dataMigrations',
   entries: Readonly<Record<string, unknown>>,
   used: ReadonlySet<string> | null,
 ): { readonly reasons: string[]; readonly unused: string[] } {

@@ -32,6 +32,18 @@ export const readiness = async (pool, scope) => {
     throw error;
   }
 };
+/** The text of the `ScopeNotReadyError` that `assertScopeReady` throws, or `null` when it answers ready. */
+export const refusalMessage = async (pool, scope) => {
+  try {
+    await assertScopeReady(pool, scope);
+    return null;
+  } catch (error) {
+    if (error instanceof ScopeNotReadyError) {
+      return error.message;
+    }
+    throw error;
+  }
+};
 export const describeReadiness = (result) =>
   result === 'ready' ? 'ready' : `refused [${result.join(', ')}]`;
 export const refusedWith = (result, code) => Array.isArray(result) && result.includes(code);

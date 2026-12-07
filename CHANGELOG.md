@@ -4,6 +4,42 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package uses
 [Semantic Versioning](https://semver.org/) (before 1.0 a breaking change bumps the minor version).
 
+## 0.5.0 — 2026-12-08
+
+### Breaking
+- The migration gate (`migrationScopeViolations`, `evaluateScopeCoverage`, `scopeCoverageGate`) flags a data change
+  of a forced scope table: an `UPDATE`, `DELETE` or `MERGE` on it, or an `INSERT` that reads it, in a migration after
+  the table got ENABLE and FORCE ROW LEVEL SECURITY. Run by the table owner or any other role subject to the
+  policies, without a scope context, such a statement changes or reads zero rows and reports no error. A new
+  allowance, `dataMigrations: { <migration file name>: <reason> }` (a reason of at least 20 visible characters; an
+  entry that was not needed is a violation), accepts a file that runs under a role with `BYPASSRLS` or sets the
+  context of each scope. An `INSERT` that only writes the scope table is not flagged: without a context it is
+  refused loudly (`42501`).
+
+### Added
+- `bench/session-probe-parts.cjs`: the cost of pg-runtime's session probe (sent with BEGIN and COMMIT in pooler
+  mode), column by column, timed by a loop on the server.
+- `bench/withscope-pooler-throughput.cjs`: a variant with `{ transactionPooler: true, sessionStateCheck: false }`.
+- Specs: `transactionPooler` with `sessionStateCheck: false` keeps the scope transaction-local and the text filter,
+  and no longer reports session state changed past the filter; a per-user `AS RESTRICTIVE` policy on top of the
+  scope policy passes `assertScopeReady` and narrows the scope's rows.
+
+### Changed
+- `bench/policy-cost.cjs` measures each query with a loop on the server (`EXECUTE … USING`, no EXPLAIN, no
+  network) next to `EXPLAIN (ANALYZE, TIMING OFF)` and `EXPLAIN (ANALYZE)`: with its default `TIMING ON`, EXPLAIN
+  ANALYZE reads the clock twice per row in every plan node, so the policy's extra Result node over 1000 rows looked
+  several times more expensive than it is.
+- `repro/01-owner-without-force.mjs` prints the full text of the refusal, not only the codes.
+- `scripts/with-postgres.sh`, `with-pgbouncer.sh` and `with-replica.sh` default to pinned images
+  (`postgres:17.12-alpine`, PgBouncer 1.26.1 by digest), as `repro/run.sh` does; CI runs pinned minors (15.20,
+  16.16, 17.12, 18.7), and the replica suite on PostgreSQL 15 as well.
+
+### Documentation
+- README and README.ru: Cost with the new policy and probe numbers and the pooler mode without the probe; per-user
+  rules as RESTRICTIVE policies; FORCE and data migrations (limits, gate, Adopting existing tables, which also says
+  to run the startup check in CI against a copy of the production schema first); pgTAP, pgsql-test and splinter in
+  "Why not X?".
+
 ## 0.4.4 — 2026-12-07
 
 ### Changed

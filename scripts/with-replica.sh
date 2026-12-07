@@ -3,7 +3,8 @@
 # address of the primary goes to PG_TEST_URL, of the replica to PG_REPLICA_URL, then the
 # given command runs. Containers, the network and the volumes are removed at the end.
 set -euo pipefail
-IMAGE="${PG_TEST_IMAGE:-postgres:17-alpine}"
+# Pinned images, as in repro/run.sh: a floating tag would make a run unrepeatable. PG_TEST_IMAGE picks another.
+IMAGE="${PG_TEST_IMAGE:-postgres:17.12-alpine}"
 TAG="project-scope-replica-$$"
 NET="${TAG}-net"
 PRIMARY="${TAG}-primary"

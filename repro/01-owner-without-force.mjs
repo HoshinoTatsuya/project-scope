@@ -8,6 +8,7 @@ import {
   expectBefore,
   line,
   readiness,
+  refusalMessage,
   refusedWith,
   rowsText,
   run,
@@ -60,6 +61,11 @@ await run(async () => {
   line(`a transaction with no tenant at all reads ${rowsText(afterBare)}`);
   const beforeReady = await readiness(before, scope);
   line(`assertScopeReady on the BEFORE database: ${describeReadiness(beforeReady)}`);
+  // The message itself, as the application sees it at startup: every problem at once, with the fix.
+  const beforeMessage = await refusalMessage(before, scope);
+  for (const text of (beforeMessage ?? '').split('\n')) {
+    line(`  ${text}`);
+  }
   const afterReady = await readiness(after, scope);
   line(`assertScopeReady on the AFTER database: ${describeReadiness(afterReady)}`);
   expectAfter(afterRows.join() === 'a.1,a.2', 'tenant A should read exactly a.1, a.2');
@@ -73,4 +79,8 @@ await run(async () => {
     'the BEFORE database should be owner-without-force',
   );
   expectAfter(afterReady === 'ready', 'the AFTER database should be ready');
+  expectAfter(
+    beforeMessage?.includes('[owner-without-force] invoices:') === true,
+    'the refusal message should name owner-without-force for invoices',
+  );
 });

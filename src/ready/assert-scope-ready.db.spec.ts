@@ -2,6 +2,7 @@ import { Pool } from 'pg';
 
 import { SCOPE_COLUMN_TYPE } from '../constants/scope-column-type.constant';
 import { SCOPE_PROBLEM } from '../constants/scope-problem.constant';
+import { withScope } from '../context/with-scope';
 import { ScopeNotReadyError } from '../errors/scope-not-ready.error';
 import { scopePolicySql } from '../policy/scope-policy-sql';
 import { defineProjectScope } from '../scope/define-project-scope';
@@ -10,6 +11,7 @@ import { bodiesOf } from '../testing/bodies-of';
 import { createScopeTables } from '../testing/create-scope-tables';
 import { describeDb } from '../testing/describe-db';
 import { problemsOf } from '../testing/problems-of';
+import { PROJECT } from '../testing/project.constant';
 import { createScopeTestDatabase } from '../testing/scope-test-database';
 import type { ScopeTestDatabase } from '../testing/scope-test-database.type';
 import type { ProjectScope } from '../types/project-scope.type';
@@ -180,6 +182,37 @@ describeDb('assertScopeReady: the isolation works for the pool role [PG_TEST_URL
     expect(await problemsOf(database.reader, narrowing.scope)).toEqual([
       [SCOPE_PROBLEM.foreignPolicy, narrowing.name],
     ]);
+  });
+
+  it('per-user rules go on top as RESTRICTIVE policies: the check is ready, and the scope rows narrow to the user', async () => {
+    const userOf = "current_setting('app.user_id', true)";
+    const { name, scope } = await table(
+      (s, n) =>
+        `${scopePolicySql(s)} CREATE POLICY per_user ON ${n} AS RESTRICTIVE ` +
+        `USING (owner = ${userOf}) WITH CHECK (owner = ${userOf});`,
+      'project_id uuid NOT NULL, owner text NOT NULL, body text NOT NULL',
+    );
+    await database.admin.query(
+      `INSERT INTO ${name} (project_id, owner, body) VALUES ($1, 'u1', 'a.u1'), ($1, 'u2', 'a.u2'), ($2, 'u1', 'b.u1')`,
+      [PROJECT.a, PROJECT.b],
+    );
+    expect(await problemsOf(database.app, scope)).toEqual('ready');
+    const read = (user: string | null) =>
+      withScope(
+        database.appDb,
+        scope,
+        PROJECT.a,
+        async (_tx, client) =>
+          (await client.query<{ body: string }>(`SELECT body FROM ${name} ORDER BY body`)).rows.map(
+            (row) => row.body,
+          ),
+        user === null ? {} : { localSettings: { 'app.user_id': user } },
+      );
+    // Control: the fixture holds rows of both users in scope A and a row of scope B.
+    expect(await bodiesOf(database.admin, name)).toEqual(['a.u1', 'a.u2', 'b.u1']);
+    expect(await read('u1')).toEqual(['a.u1']);
+    expect(await read('u2')).toEqual(['a.u2']);
+    expect(await read(null)).toEqual([]);
   });
 
   it('a scope column of the wrong type — a refusal', async () => {

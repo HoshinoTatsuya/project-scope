@@ -19,7 +19,7 @@ jobs:
     # test:pgbouncer start their own docker stands and set their own addresses.
     services:
       postgres:
-        image: postgres:17-alpine
+        image: postgres:17.12-alpine
         env:
           POSTGRES_USER: test
           POSTGRES_PASSWORD: test
