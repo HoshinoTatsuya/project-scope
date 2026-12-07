@@ -7,6 +7,11 @@
 # the package declarations: two declaration files of one installation would give TS2345 under
 # ts-jest with a green tsc). The coverage gate recognises the consumer's drizzle table.
 #
+# The `*-drizzle1` cases install drizzle-orm 1.0 (an RC, ES modules only) instead of 0.45: the consumer's own
+# drizzle 1.0 types must reach withScope and scopePgPolicies, a CommonJS project loads drizzle through Node 24
+# `require(esm)`, and the consumer's ts-jest needs drizzle's files transpiled to CommonJS (jest's CommonJS
+# runtime cannot load ES modules; the same transform as jest.drizzle-1.config.js of this repository).
+#
 # Run: scripts/consumer-matrix.sh. The directories come from mkdtemp and are removed at the end.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -21,7 +26,7 @@ trap cleanup EXIT
 (cd "${ROOT}" && pnpm build >/dev/null && npm pack --silent --pack-destination "${WORK}" >/dev/null)
 TARBALL="$(ls "${WORK}"/hoshinotatsuya-project-scope-*.tgz)"
 
-CONSUMER_TS="import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
+CONSUMER_TS="import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { pgTable, serial, uuid } from 'drizzle-orm/pg-core';
 import type { Pool } from 'pg';
 import {
@@ -53,6 +58,9 @@ export const migration: string = scopePolicySql(scope);
 export const problem: string = SCOPE_PROBLEM.superuser;
 export const listItems = (db: NodePgDatabase & { \$client: Pool }, projectId: string) =>
   withScope(db, scope, projectId, (tx) => tx.select().from(items));
+// The consumer's own database handle (drizzle 1.0 reads only the config form: drizzle({ client })).
+export const listWithOwnDb = (pool: Pool, projectId: string) =>
+  withScope(drizzle({ client: pool }), scope, projectId, (tx) => tx.select().from(items));
 export const cleanup = (db: NodePgDatabase & { \$client: Pool }) =>
   withCrossScope(db, scope, { reason: 'cleanup of all projects' }, (tx) => tx.delete(items));
 export const coverage = () => evaluateScopeCoverage({ scope, schema: { items }, migrations: [] });
@@ -72,7 +80,7 @@ it('the gate harness for jest loads in the consumer jest', () => {
 
 failures=0
 run_case() {
-  local label="$1" module="$2" resolution="$3" type="$4" jest="$5" runtime="${6:-0.10.0}"
+  local label="$1" module="$2" resolution="$3" type="$4" jest="$5" runtime="${6:-0.10.0}" drizzle="${7:-0.45.2}"
   local dir="${WORK}/${label}"
   mkdir -p "${dir}/src"
   cat >"${dir}/package.json" <<JSON
@@ -83,7 +91,7 @@ run_case() {
   "dependencies": {
     "@hoshinotatsuya/project-scope": "file:${TARBALL}",
     "@hoshinotatsuya/pg-runtime": "${runtime}",
-    "drizzle-orm": "0.45.2",
+    "drizzle-orm": "${drizzle}",
     "pg": "8.21.0"
   },
   "devDependencies": {
@@ -123,7 +131,27 @@ JSON
   else
     printf '%s' "${SPEC_TS}" >"${dir}/src/consumer.spec.ts"
   fi
-  cat >"${dir}/jest.config.js" <<'JS'
+  if [[ "${drizzle}" == 1.* ]]; then
+    cat >"${dir}/jest.config.js" <<'JS'
+// drizzle-orm 1.x ships only ES modules: its files (by their real path in the pnpm store) are
+// transpiled to CommonJS without a type check; the rest of node_modules is not transformed.
+const DRIZZLE_1_FILES = '/drizzle-orm@1\\.[^/]*/node_modules/drizzle-orm/';
+module.exports = {
+  testEnvironment: 'node',
+  roots: ['<rootDir>/src'],
+  transform: {
+    '^.+\\.ts$': ['ts-jest', { tsconfig: 'tsconfig.json' }],
+    [`${DRIZZLE_1_FILES}.+\\.js$`]: [
+      'ts-jest',
+      { tsconfig: { allowJs: true, isolatedModules: true, module: 'commonjs', target: 'es2023', esModuleInterop: true } },
+    ],
+  },
+  transformIgnorePatterns: [`^(?!.*${DRIZZLE_1_FILES}).*/node_modules/`],
+  maxWorkers: 2,
+};
+JS
+  else
+    cat >"${dir}/jest.config.js" <<'JS'
 module.exports = {
   testEnvironment: 'node',
   roots: ['<rootDir>/src'],
@@ -131,9 +159,16 @@ module.exports = {
   maxWorkers: 2,
 };
 JS
+  fi
   (cd "${dir}" && pnpm install --prefer-offline --silent >"${dir}/install.log" 2>&1) || {
     echo "${label}: install failed"; tail -5 "${dir}/install.log"; failures=$((failures + 1)); return
   }
+  # The case checks the drizzle line it names: a case that silently got another version proves nothing.
+  local installed
+  installed="$(cd "${dir}" && node -p 'require("./node_modules/drizzle-orm/package.json").version')"
+  if [[ "${installed}" != "${drizzle}" ]]; then
+    echo "${label}: drizzle-orm ${installed} is installed, ${drizzle} expected"; failures=$((failures + 1)); return
+  fi
   if (cd "${dir}" && node_modules/.bin/tsc -p tsconfig.json >"${dir}/tsc.log" 2>&1); then
     echo "${label}: tsc is green"
   else
@@ -165,6 +200,9 @@ run_case node16 node16 node16 commonjs jest
 run_case nodenext nodenext nodenext commonjs jest
 run_case bundler-esm esnext bundler module tsc-only
 run_case nodenext-esm nodenext nodenext module tsc-only
+run_case commonjs-drizzle1 commonjs "" commonjs jest 0.10.0 1.0.0-rc.6
+run_case nodenext-drizzle1 nodenext nodenext commonjs jest 0.10.0 1.0.0-rc.6
+run_case nodenext-esm-drizzle1 nodenext nodenext module tsc-only 0.10.0 1.0.0-rc.6
 # The earlier pg-runtime lines (0.7, 0.8) were not published on npmjs.com: their compatibility was checked
 # before publication and is not repeated in the public CI — there is nothing to install.
 
