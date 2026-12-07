@@ -4,6 +4,11 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package uses
 [Semantic Versioning](https://semver.org/) (before 1.0 a breaking change bumps the minor version).
 
+## 0.4.4 — 2026-12-07
+
+### Changed
+- Peer `@hoshinotatsuya/pg-runtime` also accepts ^0.12.0 (tested on 0.12.0).
+
 ## 0.4.3 — 2026-12-07
 
 No change to the package code: repro scripts, benchmarks and documentation.
