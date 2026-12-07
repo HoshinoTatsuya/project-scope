@@ -4,6 +4,11 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package uses
 [Semantic Versioning](https://semver.org/) (before 1.0 a breaking change bumps the minor version).
 
+## 0.4.1 — 2026-12-07
+
+### Documentation
+- repro/ folder, one script per RLS pitfall with BEFORE and AFTER, and a "Reproduce it yourself" link in both READMEs; drizzle-orm 1.0.0-rc.6 cases in the consumer matrix.
+
 ## 0.4.0 — 2026-11-29
 
 - **Breaking for anyone matching message text:** all error messages (`ScopeNotReadyError`,
