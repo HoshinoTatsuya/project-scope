@@ -124,7 +124,7 @@ migrations before they reach a database.
   from the migration that created it ([Gate](#gate-entries-gate-and-gatejest)).
 - Reads drizzle-kit, Flyway, golang-migrate and dbmate migration folders in the order those tools apply them
   ([`readMigrationFiles`](#gate-entries-gate-and-gatejest)).
-- Works on drizzle-orm 0.45 and 1.0, PostgreSQL 15–18, behind PgBouncer in transaction mode
+- Works on drizzle-orm 0.45 and 1.0, PostgreSQL 15–19, behind PgBouncer in transaction mode
   ([Requirements](#requirements-drizzle-orm-045-and-10)).
 
 ## Contents
@@ -678,9 +678,10 @@ The API of this package is the same on both lines.
 ## Compatibility
 
 - Node.js ≥ 24.
-- PostgreSQL 15, 16, 17, 18 (the full suite runs on each, CI on the minors 15.20, 16.16, 17.12 and 18.7); real
-  PgBouncer 1.26.1 (pinned by digest) in transaction mode in front of 15–18; hot standby on 15–18. Below 15 there is no `security_invoker` for views. PostgreSQL 19 (released 2026-11-19) is
-  not tested yet. Run a current minor: 15.20, 16.16, 17.12 and 18.7 fix RLS-related vulnerabilities
+- PostgreSQL 15, 16, 17, 18 and 19 (the full suite runs on each, CI on the minors 15.20, 16.16, 17.12, 18.7 and
+  19.0); real PgBouncer 1.26.1 (pinned by digest) in transaction mode in front of 15–19; hot standby on 15–19; the
+  [`repro/`](repro) scripts pass on 19.0 too. Below 15 there is no `security_invoker` for views. Run a current minor:
+  15.20, 16.16, 17.12 and 18.7 fix RLS-related vulnerabilities
   ([17.12 release notes](https://www.postgresql.org/docs/release/17.12/)). Odyssey is not tested.
 - `@hoshinotatsuya/pg-runtime` 0.7.1+ (0.10.0+ with drizzle-orm 1.0), `drizzle-orm` 0.45.x or 1.0
   ([table above](#requirements-drizzle-orm-045-and-10)), `pg` 8.18+.
@@ -712,7 +713,7 @@ runs the suite twice: against drizzle-orm 0.45 (the root devDependency) and agai
 `@hoshinotatsuya/pg-runtime`. `pnpm typecheck` also compiles the sources, specs and examples against 1.0 and the
 published declarations against both lines (`scripts/check-public-types.sh`). Database
 suites run under an **application role without superuser and BYPASSRLS that owns the tables** (the strictest
-layout); `PG_TEST_IMAGE=postgres:15-alpine` (… `18-alpine`) selects the server version.
+layout); `PG_TEST_IMAGE=postgres:15-alpine` (… `19-alpine`) selects the server version.
 `scripts/layout-oracle.sh` re-records how golang-migrate, dbmate and Flyway order the migration fixtures.
 
 ## License

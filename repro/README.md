@@ -21,7 +21,8 @@ actually got. A whole run took 5 seconds here, build included, once the images w
 
 - `REPRO_PG_IMAGE=postgres:15-alpine sh repro/run.sh` picks another server (15 is the oldest supported, the view
   fix needs `security_invoker`); use a current minor: 15.20 and 17.12 fix RLS-related vulnerabilities
-  ([release notes](https://www.postgresql.org/docs/release/17.12/));
+  ([release notes](https://www.postgresql.org/docs/release/17.12/)); `REPRO_PG_IMAGE=postgres:19-alpine` (19.0)
+  passes all five scripts as well (8 December 2026);
 - `REPRO_SKIP_BUILD=1` skips `pnpm install` and `pnpm build` when the package is already built;
 - one script on an already running stand: `REPRO_PG_URL=… REPRO_POOLER_URL=… node repro/03-tolerant-policy.mjs`
   (superuser addresses; the scripts create their own roles and databases, so give them a throwaway server).

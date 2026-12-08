@@ -4,6 +4,13 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package uses
 [Semantic Versioning](https://semver.org/) (before 1.0 a breaking change bumps the minor version).
 
+## 0.5.1 — 2026-12-08
+
+### Changed
+- PostgreSQL 19 is supported: the full suite (both drizzle-orm lines), the hot standby run, the PgBouncer 1.26.1
+  run and the five `repro/` scripts pass on 19.0. CI adds the minor 19.0 to the suite and to the replica and
+  PgBouncer jobs. Documentation only, no code change.
+
 ## 0.5.0 — 2026-12-08
 
 ### Breaking

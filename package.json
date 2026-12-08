@@ -1,6 +1,6 @@
 {
   "name": "@hoshinotatsuya/project-scope",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Data isolation by scope (project, tenant, organization) on PostgreSQL row-level security as a second line of defence behind WHERE: migration policies that fail closed without a context, transaction-only context, a startup readiness check of the catalog and a coverage gate for schema and migrations.",
   "keywords": [
     "postgres",
