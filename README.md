@@ -396,9 +396,10 @@ Check and output:
   --source-root DIR          base of SARIF paths (default: current directory; the repository root in CI)
   --log-format text|json     diagnostics on stderr (default: text)
   --debug                    stack traces in errors
+  --fail-on-warnings         a warning (the checked role owns a scope table) is a finding: exit 10
 
 Exit codes: 0 ready, 10 not ready, 11 could not determine, 3 cannot connect,
-            8 interrupted, 2 usage, 1 internal error
+            8 interrupted, 2 usage (also a missing pg package), 1 internal error
 ```
 
 **The scope** is a `scope.json` (or the flags; never both, never half of the flags):
@@ -419,8 +420,9 @@ Exit codes: 0 ready, 10 not ready, 11 could not determine, 3 cannot connect,
 ```
 
 It fails closed: `version` other than 1, an unknown key (a typo such as `maintenaceRole` would drop the maintenance
-role check), a missing key, an empty `tables` and a file saved as UTF-16 (PowerShell 5 `Out-File`) are exit 2; a
-UTF-8 byte order mark is accepted. The tables are not discovered from the database: a list derived from the
+role check), a missing key, a key given twice (`JSON.parse` would keep the last `tables` silently while a reviewer
+reads the first), an empty `tables` and a file saved as UTF-16 (PowerShell 5 `Out-File`) are exit 2; a UTF-8 byte
+order mark is accepted. The tables are not discovered from the database: a list derived from the
 catalog agrees with whatever the catalog is. A table with the scope column outside the list is a finding
 (`unlisted-table`). A TypeScript project keeps one description with one assertion in its suite,
 `expect(readScopeConfig(readFileSync('scope.json', 'utf8'))).toEqual(scope)`, or writes the file from
@@ -435,7 +437,8 @@ catalog agrees with whatever the catalog is. A table with the scope column outsi
 - Unset and **empty** are refusals (exit 2): an unset GitHub secret expands to an empty string. Only
   `postgres://` and `postgresql://` URLs that parse; without a scheme node-postgres reads `user:password@host/db`
   as a database name holding most of the password. A reserved character in the password must be percent-encoded
-  (`encodeURIComponent`).
+  (`encodeURIComponent`): a URL with an `@` after the host part is refused too, since an unencoded `/`, `?` or `#`
+  in the password ends the host part early (`postgres://app:5544/xy@db/app` parses as host `app`, port `5544`).
 - Anything on the command line that looks like a connection string (`://`, `user:password@`, `password=`) is
   refused and not echoed.
 - Recommended: the URL **without** the password in a plain variable and the password in `PGPASSWORD` from a
@@ -444,8 +447,9 @@ catalog agrees with whatever the catalog is. A table with the scope column outsi
   `read -rs PGPASSWORD; export PGPASSWORD`. cmd.exe: quote the whole assignment, `set "DATABASE_URL=postgres://…"`
   (an unquoted `&` in the query string ends the command).
 - No output carries the password: every text — results, diagnostics, driver errors, `--debug` stacks, report
-  files — passes one scrubber that removes the whole URL, the password as written, percent-decoded and re-encoded,
-  `password`/`sslpassword` query values and `PGPASSWORD`. Host, port, database and user are printed (they answer
+  files — passes one scrubber that removes the whole URL, the password as written, percent-decoded, re-encoded and
+  JSON-escaped (and the part after every `@`, for a password with an unencoded `@`), `password`/`sslpassword` query
+  values and `PGPASSWORD`; JSON documents and JSON log lines are scrubbed before they are serialised. Host, port, database and user are printed (they answer
   "which database did it check"; the server names them in its own errors). A very short password garbles the text
   where it matches.
 - Connecting is retried up to `--connect-timeout-ms` (a CI service container may still be starting) only for
@@ -466,11 +470,11 @@ write): give a primary of the same database in another variable, `--reference-ur
 | Code | `EXIT_CODE` | Meaning |
 |---|---|---|
 | 0 | `ok` | ready: no finding |
-| 10 | `findings` | not ready: at least one finding other than `undetermined` |
+| 10 | `findings` | not ready: at least one finding other than `undetermined` (or a warning, with `--fail-on-warnings`) |
 | 11 | `undetermined` | could not determine (no `TEMP` privilege, a query failed, the ceiling): a failure, not a pass |
 | 3 | `connect` | cannot connect within `--connect-timeout-ms`, or a wrong password, a missing database, TLS |
 | 8 | `interrupted` | SIGINT or SIGTERM: the check stopped, the connection was dropped (a second signal drops it at once) |
-| 2 | `usage` | wrong flags, scope, environment, Node below 24, an unwritable report path; nothing was contacted |
+| 2 | `usage` | wrong flags, scope, environment, Node below 24, the `pg` package missing (for `check`), a report path that cannot be written or is a directory; nothing was contacted |
 | 1 | `internal` | a bug in the tool; also Node's own code for a crash |
 <!-- /exit-codes -->
 
@@ -479,23 +483,32 @@ findings code is the crash code cannot tell "found problems" from "the checker b
 
 **Output.** The result goes to stdout: text by default, `--format json` (the same document as `--json-file`), or
 `--format sarif` (as `--sarif-file`). Diagnostics go to stderr (`--log-format json` for log shippers). In JSON and
-SARIF a document is printed on every path, a usage error included. Report files are written whole or not at all
-(a temporary file and a rename), and an unwritable path is exit 2 before connecting. No colours, no output that
+SARIF a document is printed on every path, a usage error included, and exactly one. Report files are written
+whole or not at all (a temporary file and a rename); a path that cannot be written, is a directory, or is the same
+for `--json-file` and `--sarif-file` is exit 2 before connecting. Should the final rename still fail (the path
+became a directory meanwhile), stderr says the file was not written and the exit code stays the verdict's. No colours, no output that
 depends on a terminal.
 
 The JSON report has `schemaVersion: 1`; its JSON Schema ships in the package
 (`@hoshinotatsuya/project-scope/schema/report.v1.json`). Fields: `outcome` (`ready`, `not-ready`, `undetermined`,
 `connect-failed`, `usage-error`, `interrupted`, `internal-error`), `exitCode`, `connection` (host, port,
 database, user, source; never a URL), `error` (`code`, `reason`, `message`, `sqlState`, `detail`, `hint`,
-`attempts`), `scope`, `config`, `checkedAs`, `serverVersionNum`, `problems` (`code`, `table`, `detail`), `summary`.
+`attempts`), `scope`, `config`, `checkedAs`, `serverVersionNum`, `problems` (`code`, `table`, `detail`), `warnings`
+(the same shape), `summary`.
+
+**Warnings.** `session-owns-table`: the checked role owns a scope table, or is a member of its owner. With FORCE the
+policies apply to it, so this is not a finding; but one statement of that role (`ALTER TABLE … NO FORCE ROW LEVEL
+SECURITY`, `DROP POLICY`) switches the protection off, and so does an injected one. Give the tables to a migration
+role (`ALTER TABLE … OWNER TO migrator`). A warning is a line on stdout, an entry of `warnings` in JSON and a SARIF
+result with `level: "warning"`; the exit code stays 0 unless `--fail-on-warnings`.
 Consumers ignore unknown fields; an unknown `outcome` is a failure.
 
-**SARIF 2.1.0** (GitHub code scanning, GitLab through a converter): every finding code is a rule, listed always;
-the rule id is the code (`rls-not-forced`, …). A catalog finding has no source line, so its location is the line of
+**SARIF 2.1.0** (GitHub code scanning, GitLab through a converter): every finding code is a rule, listed always,
+and so is the warning `session-owns-table`; the rule id is the code (`rls-not-forced`, …). A catalog finding has no source line, so its location is the line of
 `scope.json` the database fails to satisfy — the table's entry in `tables`, the `"tables"` line for a relation that
 is not listed, the `"setting"` line for role and session findings, the `"maintenanceRole"` line for the maintenance
-codes — and the database object (`public.payments`, `role:app`) is the logical location. Every result is
-`kind: "fail"`, `level: "error"`, "could not determine" too: SARIF allows only `level: "none"` for other kinds,
+codes — and the database object (`public.payments`, `role:app`) is the logical location. Every finding is
+`kind: "fail"`, `level: "error"`, "could not determine" too (a warning is `level: "warning"`): SARIF allows only `level: "none"` for other kinds,
 and that would read as clean. A run that did not check (a wrong call, no connection) has no results and
 `executionSuccessful: false` with the reason. `partialFingerprints` hash the code, the table and the detail (not
 the host): the same finding on staging and in CI is one alert. With flags instead of `--config` the results carry
@@ -556,7 +569,8 @@ jobs:
 
 **Without a Node project** (Python, Go, Prisma on another runtime): `npx --yes @hoshinotatsuya/project-scope@0.6.0`
 needs only Node 24 (`actions/setup-node`); it installs the package and `pg`, nothing of drizzle (the consumer
-matrix runs the bin with only `pg` next to it). In a Node project with the package installed:
+matrix runs the bin with only `pg` next to it; without `pg`, `check` is exit 2 naming it, and `policies` runs). In
+a Node project with the package installed:
 `npx --no-install project-scope check …`. Which `pg` version npm picks under `npx`, and Yarn PnP, are not tested.
 Windows shells are not tested: paths are resolved with Node's `path`, the output has no colours and `\n` line
 endings; Ctrl+C is SIGINT, `taskkill /F` ends the process without a signal.
@@ -780,7 +794,8 @@ Not provided — by design:
   `withScope`;
 - **not a replacement for `WHERE`**: keep the filter (intent and planner);
 - **not a defence against the schema owner or malice**: an owner can disable RLS; the migration gate reads text;
-  run migrations and the application under different roles where possible;
+  run migrations and the application under different roles where possible (`project-scope check` warns when the
+  checked role owns a scope table: `session-owns-table`, a finding with `--fail-on-warnings`);
 - **not a defence against SQL injection or code that runs arbitrary SQL**: the scope id is a custom setting, and
   any statement in the session can `set_config` another scope without any privilege. The policy stops a query
   that forgot its `WHERE`, not SQL written to read another scope; `withScope` catches a context left changed at
@@ -793,6 +808,10 @@ Not provided — by design:
   readiness probe of the next deployment), not only at process start;
 - **existence of other scopes' rows can leak through uniqueness and foreign keys** (`23505`, `23503`): use
   unpredictable keys (uuid) or keys with the scope column, foreign keys by the scope column pair;
+- **tables without the scope column are not judged at all**: a trigger or a function that copies scope rows into
+  such a table (an audit log, a search index, a cache) makes them readable by every scope that can read that
+  table, and the check still answers ready. Keep the scope column in every table that holds scope data (then an
+  unlisted one is the finding `unlisted-table`), and review triggers on scope tables;
 - channels that do not go through table rows: copy triggers into shared tables, `pg_notify`, `pg_stat_activity`
   query texts under the same role (pass values as parameters), logical replication and `pg_dump` as superuser;
   planner estimates (`EXPLAIN` of a query for another scope's id shows that scope's row count from the

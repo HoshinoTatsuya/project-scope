@@ -1,4 +1,3 @@
-import type { ScopeProblem } from '../types/scope-problem.type';
 import { scopeLabelTable } from './scope-label-table';
 
 /**
@@ -8,7 +7,11 @@ import { scopeLabelTable } from './scope-label-table';
  * `"maintenanceRole"` line for the maintenance codes, the `"setting"` line for role and session
  * findings. Lines count from 1.
  */
-export function configLine(text: string, problem: ScopeProblem, listed: readonly string[]): number {
+export function configLine(
+  text: string,
+  problem: { readonly code: string; readonly table: string | null },
+  listed: readonly string[],
+): number {
   const lineAt = (offset: number): number => text.slice(0, offset).split('\n').length;
   const keyOffset = (key: string): number => {
     const match = new RegExp(`"${key}"\\s*:`).exec(text);

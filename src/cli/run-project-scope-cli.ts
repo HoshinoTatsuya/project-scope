@@ -13,17 +13,20 @@ import { logLine } from '../cli-kit/log-line';
 import { openAtomicFile } from '../cli-kit/open-atomic-file';
 import { parseMs } from '../cli-kit/parse-ms';
 import { readCliArgs } from '../cli-kit/read-cli-args';
+import { scrubDeep } from '../cli-kit/scrub-deep';
 import { secretForms } from '../cli-kit/secret-forms';
 import { SCOPE_PROBLEM } from '../constants/scope-problem.constant';
 import { SCOPE_READY_LIMITS } from '../constants/scope-ready-limits.constant';
 import { scopePolicySql } from '../policy/scope-policy-sql';
 import { checkScopeCatalog } from '../ready/check-scope-catalog';
+import { ownedScopeTables } from '../ready/owned-scope-tables';
 import { CHECK_FLAGS } from './check-flags.constant';
 import { checkReport } from './check-report';
 import type { CheckRunState } from './check-run-state.type';
 import { checkSarif } from './check-sarif';
 import { checkText } from './check-text';
 import type { CliSession } from './cli-session.type';
+import { OWNER_WARNING_CODE } from './owner-warning-code.constant';
 import type { ProjectScopeCliIo } from './project-scope-cli-io.type';
 import { PROJECT_SCOPE_HELP } from './project-scope-help.constant';
 import { scopeFromArgs } from './scope-from-args';
@@ -37,7 +40,7 @@ import { urlEnvNames } from './url-env-names';
  * included; in `text` the verdict goes to stdout and errors to stderr.
  */
 export async function runProjectScopeCli(argv: readonly string[], io: ProjectScopeCliIo): Promise<number> {
-  const scrub = createScrubber(secretForms(io.env, urlEnvNames(argv)));
+  const scrub = createScrubber(secretForms(io.env, urlEnvNames(argv), argv));
   const lenient = (flag: string): string | undefined => {
     let found: string | undefined;
     for (let index = 0; index < argv.length; index += 1) {
@@ -56,7 +59,7 @@ export async function runProjectScopeCli(argv: readonly string[], io: ProjectSco
   const debug = argv.includes('--debug');
   const out = (text: string): void => io.stdout(scrub(text));
   const log = (level: 'info' | 'warn' | 'error', message: string): void =>
-    io.stderr(scrub(logLine(logFormat, 'project-scope', level, message, io.now())));
+    io.stderr(logLine(logFormat, 'project-scope', level, message, io.now(), scrub));
   const state: CheckRunState = {
     command: null,
     outcome: 'usage-error',
@@ -72,13 +75,17 @@ export async function runProjectScopeCli(argv: readonly string[], io: ProjectSco
     checkedAs: null,
     serverVersionNum: null,
     problems: [],
+    warnings: [],
     signal: null,
   };
   const files: { json?: AtomicFile; sarif?: AtomicFile } = {};
+  // One document per run: a report file that fails to be written after the verdict is an error line (below), not
+  // a throw that the failure path would answer with a second document.
   const finish = (): number => {
     state.finishedAt = io.now();
-    const json = `${JSON.stringify(checkReport(state, io.toolVersion), null, 2)}\n`;
-    const sarif = `${JSON.stringify(checkSarif(state, io.toolVersion), null, 2)}\n`;
+    // Every string is scrubbed BEFORE serialisation: JSON escapes `"` and `\` inside a secret.
+    const json = `${JSON.stringify(scrubDeep(checkReport(state, io.toolVersion), scrub), null, 2)}\n`;
+    const sarif = `${JSON.stringify(scrubDeep(checkSarif(state, io.toolVersion), scrub), null, 2)}\n`;
     if (format === 'json') {
       out(json);
     } else if (format === 'sarif') {
@@ -89,8 +96,17 @@ export async function runProjectScopeCli(argv: readonly string[], io: ProjectSco
     if (state.error !== null) {
       log('error', state.error.message);
     }
-    files.json?.write(scrub(json));
-    files.sarif?.write(scrub(sarif));
+    for (const [flag, file, content] of [
+      ['--json-file', files.json, json],
+      ['--sarif-file', files.sarif, sarif],
+    ] as const) {
+      try {
+        file?.write(content);
+      } catch (error) {
+        // The verdict stands: the exit code stays the run's, stderr says the file is missing.
+        log('error', `${flag} ${file?.path ?? ''}: the report was not written (${errorText(error, false)})`);
+      }
+    }
     return state.exitCode;
   };
   const usage = (message: string): number => {
@@ -126,6 +142,13 @@ export async function runProjectScopeCli(argv: readonly string[], io: ProjectSco
     try {
       const jsonFile = lenient('json-file');
       const sarifFile = lenient('sarif-file');
+      if (
+        jsonFile !== undefined &&
+        sarifFile !== undefined &&
+        resolve(io.cwd, jsonFile) === resolve(io.cwd, sarifFile)
+      ) {
+        throw new CliUsageError('--json-file and --sarif-file name the same file');
+      }
       if (jsonFile !== undefined) {
         files.json = openAtomicFile(resolve(io.cwd, jsonFile), '--json-file');
       }
@@ -219,6 +242,10 @@ export async function runProjectScopeCli(argv: readonly string[], io: ProjectSco
         1,
         SCOPE_READY_LIMITS.MAX_TIMEOUT_MS,
       );
+      const driver = io.driverProblem();
+      if (driver !== null) {
+        throw new CliUsageError(driver);
+      }
       state.connection = main.display;
       const open = async (settings: ConnectionSettings, role: string): Promise<CliSession | number> => {
         const where = `${settings.display.host ?? 'localhost'}:${String(settings.display.port ?? 5432)}/${settings.display.database ?? ''}`;
@@ -279,6 +306,17 @@ export async function runProjectScopeCli(argv: readonly string[], io: ProjectSco
       state.checkedAs = report.checkedAs;
       state.serverVersionNum = report.serverVersionNum;
       state.problems = report.problems;
+      if (!report.sessionUnusable && state.signal === null && report.checkedAs !== null) {
+        try {
+          state.warnings = (await ownedScopeTables(session.session, input.scope)).map((table) => ({
+            code: OWNER_WARNING_CODE,
+            table,
+            detail: `the checked role ${report.checkedAs?.currentUser ?? ''} owns this table or is a member of its owner: FORCE applies the policies to it now, but it can switch them off with one statement (ALTER TABLE … NO FORCE ROW LEVEL SECURITY, DROP POLICY) — give the tables to a migration role (ALTER TABLE … OWNER TO …)`,
+          }));
+        } catch (error) {
+          log('warn', `the table owners were not read: ${errorText(error, debug)}`);
+        }
+      }
       if (report.checkedAs !== null) {
         log('info', `checked as ${report.checkedAs.currentUser} (login ${report.checkedAs.sessionUser})`);
       }
@@ -301,9 +339,15 @@ export async function runProjectScopeCli(argv: readonly string[], io: ProjectSco
           hint: null,
           attempts: null,
         };
-      } else if (report.problems.length === 0) {
+      } else if (
+        report.problems.length === 0 &&
+        (state.warnings.length === 0 || !args.flags.has('fail-on-warnings'))
+      ) {
         state.outcome = 'ready';
         state.exitCode = EXIT_CODE.ok;
+      } else if (report.problems.length === 0) {
+        state.outcome = 'not-ready';
+        state.exitCode = EXIT_CODE.findings;
       } else if (report.problems.some((problem) => problem.code !== SCOPE_PROBLEM.undetermined)) {
         state.outcome = 'not-ready';
         state.exitCode = EXIT_CODE.findings;

@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -22,6 +23,7 @@ interface Report {
   exitCode: number;
   error: { code: string; reason: string | null; message: string; attempts: number | null } | null;
   problems: { code: string; table: string | null; detail: string }[];
+  warnings: { code: string; table: string; detail: string }[];
   connection: { host: string; database: string; user: string; source: string } | null;
   checkedAs: { currentUser: string } | null;
   signal: string | null;
@@ -117,11 +119,18 @@ describeDb('the project-scope CLI, built, against PostgreSQL [PG_TEST_URL requir
     expect(document.version).toBe('2.1.0');
     expect(document.$schema).toBe('https://json.schemastore.org/sarif-2.1.0.json');
     expect(run?.tool.driver.name).toBe('project-scope');
-    expect(run?.tool.driver.rules.map((rule) => rule.id)).toEqual(Object.values(SCOPE_PROBLEM));
+    expect(run?.tool.driver.rules.map((rule) => rule.id)).toEqual([
+      ...Object.values(SCOPE_PROBLEM),
+      'session-owns-table',
+    ]);
     for (const result of run?.results ?? []) {
       expect(run?.tool.driver.rules[result.ruleIndex]?.id).toBe(result.ruleId);
-      // kind other than fail would require level none, which reads as clean: every result fails.
-      expect([result.kind, result.level]).toEqual(['fail', 'error']);
+      // kind other than fail would require level none, which reads as clean: every result fails; a warning
+      // (session-owns-table) has level warning.
+      expect([result.kind, result.level]).toEqual([
+        'fail',
+        result.ruleId === 'session-owns-table' ? 'warning' : 'error',
+      ]);
       expect(result.locations[0]?.logicalLocations[0]?.fullyQualifiedName).toMatch(/\S/);
       expect(Object.values(result.partialFingerprints)[0]).toMatch(/^[0-9a-f]{64}$/);
       const physical = result.locations[0]?.physicalLocation;
@@ -156,7 +165,12 @@ describeDb('the project-scope CLI, built, against PostgreSQL [PG_TEST_URL requir
     );
     expect(run.code).toBe(EXIT_CODE.ok);
     const document = report(run.stdout);
-    expect([document.outcome, document.exitCode, document.problems]).toEqual(['ready', 0, []]);
+    expect([document.outcome, document.exitCode, document.problems, document.warnings]).toEqual([
+      'ready',
+      0,
+      [],
+      [],
+    ]);
     expect(document.connection).toEqual({
       host: fixture.host,
       port: fixture.port,
@@ -201,8 +215,16 @@ describeDb('the project-scope CLI, built, against PostgreSQL [PG_TEST_URL requir
       .sort();
     expect(codes).toEqual(expected);
     const sarif = sarifOf(run.stdout);
-    const results = sarif.runs[0]?.results ?? [];
-    expect(results.map((result) => result.ruleId)).toEqual(document.problems.map((problem) => problem.code));
+    const all = sarif.runs[0]?.results ?? [];
+    // The findings, then the warnings: the application role owns own_not_forced (it set its policy itself).
+    expect(all.map((result) => result.ruleId)).toEqual([
+      ...document.problems.map((problem) => problem.code),
+      'session-owns-table',
+    ]);
+    expect(document.warnings.map((warning) => [warning.code, warning.table])).toEqual([
+      ['session-owns-table', 'own_not_forced'],
+    ]);
+    const results = all.filter((result) => result.level === 'error');
     expect(sarif.runs[0]?.invocations[0]).toEqual({ executionSuccessful: true, exitCode: 10 });
     const lines = readFileSync(join(dir, config), 'utf8').split('\n');
     const listed = fixture.scopes.broken.tables;
@@ -398,11 +420,15 @@ describeDb('the project-scope CLI, built, against PostgreSQL [PG_TEST_URL requir
     ['an unknown key (a typo of maintenanceRole)', { maintenaceRole: 'x' }, /unknown key "maintenaceRole"/],
     ['an empty table list', { tables: [] }, /a scope without tables protects nothing/],
     ['a missing key', { column: undefined }, /missing key column/],
+    ['a key twice (JSON keeps the last silently)', 'duplicate', /the key "tables" appears twice/],
   ])('scope.json fails closed: %s — exit 2', async (_label, change, message) => {
     const dir = workDir();
+    const config = JSON.stringify(scopeConfig(fixture.scopes.fixed));
     writeFileSync(
       join(dir, 'scope.json'),
-      JSON.stringify({ ...scopeConfig(fixture.scopes.fixed), ...change }),
+      change === 'duplicate'
+        ? config.replace(/}$/, ',"tables":["invoices"]}')
+        : JSON.stringify({ ...scopeConfig(fixture.scopes.fixed), ...(change as Record<string, unknown>) }),
     );
     const run = await cli(
       ['check', '--config', 'scope.json', '--json'],
@@ -477,9 +503,165 @@ describeDb('the project-scope CLI, built, against PostgreSQL [PG_TEST_URL requir
     );
     expect([run.code, run.stderr]).toEqual([
       EXIT_CODE.usage,
-      expect.stringContaining('--json-file: cannot write'),
+      expect.stringMatching(/--json-file \S+: cannot write there \(ENOENT\)/),
     ]);
     expect(run.stderr).not.toContain('connecting');
+  });
+
+  it('--json-file naming a directory, or the same file as --sarif-file: exit 2 before connecting, ONE document', async () => {
+    const dir = workDir();
+    const config = configFile(dir, fixture.scopes.fixed);
+    mkdirSync(join(dir, 'adir'));
+    for (const [extra, message] of [
+      [['--json-file', 'adir'], /--json-file \S+adir: is a directory/],
+      [
+        ['--json-file', 'r.json', '--sarif-file', './r.json'],
+        /--json-file and --sarif-file name the same file/,
+      ],
+    ] as const) {
+      const run = await cli(
+        ['check', '--config', config, '--json', ...extra],
+        env(fixture.roles.fixedApp, fixture.databases.fixed),
+        dir,
+      );
+      const document = report(run.stdout);
+      expect([run.code, document.outcome, document.connection]).toEqual([
+        EXIT_CODE.usage,
+        'usage-error',
+        null,
+      ]);
+      expect(document.error?.message).toMatch(message);
+      expect(run.stderr).not.toContain('connecting');
+    }
+  });
+
+  it('a report file that cannot be renamed at the end: the verdict and its exit code stand, ONE document, stderr says so', async () => {
+    const dir = workDir();
+    let made = false;
+    const run = await cli(
+      ['check', '--config', configFile(dir, fixture.scopes.fixed), '--json', '--json-file', 'late.json'],
+      env(fixture.roles.fixedApp, fixture.databases.fixed),
+      dir,
+      (text) => {
+        // The path was writable at the start; it becomes a non-empty directory while the check runs.
+        if (!made && text.includes('connecting to')) {
+          made = true;
+          mkdirSync(join(dir, 'late.json', 'inside'), { recursive: true });
+        }
+      },
+    );
+    expect(made).toBe(true);
+    const document = report(run.stdout);
+    expect([run.code, document.outcome]).toEqual([EXIT_CODE.ok, 'ready']);
+    expect(run.stderr).toContain('the report was not written');
+    expect(readdirSync(dir).sort()).toEqual(['late.json', 'scope.json']);
+  });
+
+  it('a password with an unencoded "/" that makes the rest look like a port: exit 2, never read as host and port', async () => {
+    const dir = workDir();
+    const config = configFile(dir, fixture.scopes.fixed);
+    // A short connect ceiling: without the refusal the run would try host "app", port 5544 and end with exit 3.
+    const run = await cli(
+      ['check', '--config', config, '--json', '--connect-timeout-ms', '2000'],
+      {
+        DATABASE_URL: `postgres://${fixture.roles.fixedApp}:5544/${fixture.token}@${fixture.host}:${fixture.port}/${fixture.databases.fixed}`,
+      },
+      dir,
+    );
+    const document = report(run.stdout);
+    expect([run.code, document.outcome, document.connection]).toEqual([EXIT_CODE.usage, 'usage-error', null]);
+    expect(document.error?.message).toContain('"@" after the host part');
+  });
+
+  it('a user:password@host argument with "/" or "\\" in the password is refused unechoed', async () => {
+    const dir = workDir();
+    const config = configFile(dir, fixture.scopes.fixed);
+    for (const argument of [`app:pa/ss${fixture.token}@db/app`, `app:pa\\ss${fixture.token}@db/app`]) {
+      const run = await cli(
+        ['check', '--config', config, '--json', '--source-root', argument],
+        env(fixture.roles.fixedApp, fixture.databases.fixed),
+        dir,
+      );
+      expect([run.code, report(run.stdout).error?.message]).toEqual([
+        EXIT_CODE.usage,
+        expect.stringMatching(/connection string on the command line/),
+      ]);
+    }
+  });
+
+  it('the checked role owns a scope table (FORCE on): ready with a warning; --fail-on-warnings: exit 10', async () => {
+    await fixture.admin(fixture.databases.fixed, `ALTER TABLE payments OWNER TO ${fixture.roles.fixedApp}`);
+    try {
+      const dir = workDir();
+      const config = configFile(dir, fixture.scopes.fixed);
+      const run = await cli(
+        ['check', '--config', config, '--json', '--sarif-file', 'r.sarif'],
+        env(fixture.roles.fixedApp, fixture.databases.fixed),
+        dir,
+      );
+      const document = report(run.stdout);
+      expect([run.code, document.outcome, document.problems]).toEqual([EXIT_CODE.ok, 'ready', []]);
+      expect(document.warnings).toEqual([
+        { code: 'session-owns-table', table: 'payments', detail: expect.stringContaining('NO FORCE') },
+      ]);
+      const results = sarifOf(run.files['r.sarif'] as string).runs[0]?.results ?? [];
+      expect(results.map((result) => [result.ruleId, result.level])).toEqual([
+        ['session-owns-table', 'warning'],
+      ]);
+      const text = await cli(
+        ['check', '--config', config],
+        env(fixture.roles.fixedApp, fixture.databases.fixed),
+        dir,
+      );
+      expect([text.code, text.stdout]).toEqual([
+        EXIT_CODE.ok,
+        expect.stringContaining('warning [session-owns-table] payments:'),
+      ]);
+      const strict = await cli(
+        ['check', '--config', config, '--json', '--fail-on-warnings'],
+        env(fixture.roles.fixedApp, fixture.databases.fixed),
+        dir,
+      );
+      expect([strict.code, report(strict.stdout).outcome]).toEqual([EXIT_CODE.findings, 'not-ready']);
+    } finally {
+      await fixture.admin(fixture.databases.fixed, `ALTER TABLE payments OWNER TO ${fixture.roles.owner}`);
+    }
+    // The owner role again: no warning.
+    const cleanDir = workDir();
+    const clean = await cli(
+      ['check', '--config', configFile(cleanDir, fixture.scopes.fixed), '--json', '--fail-on-warnings'],
+      env(fixture.roles.fixedApp, fixture.databases.fixed),
+      cleanDir,
+    );
+    expect([clean.code, report(clean.stdout).warnings]).toEqual([EXIT_CODE.ok, []]);
+  });
+
+  it('without the pg package: check is exit 2 with the fix named (not a stack), policies still runs', async () => {
+    const bare = workDir();
+    const ROOT = join(__dirname, '..', '..');
+    cpSync(join(ROOT, 'dist'), join(bare, 'pkg', 'dist'), { recursive: true });
+    cpSync(join(ROOT, 'package.json'), join(bare, 'pkg', 'package.json'));
+    const dir = workDir();
+    const config = configFile(dir, fixture.scopes.fixed);
+    const bin = join(bare, 'pkg', 'dist', 'cli', 'project-scope.js');
+    const run = (args: string[]) =>
+      spawnSync(process.execPath, [bin, ...args], {
+        cwd: dir,
+        env: {
+          PATH: process.env.PATH ?? '',
+          DATABASE_URL: fixture.url(fixture.roles.fixedApp, fixture.databases.fixed),
+        },
+        encoding: 'utf8',
+      });
+    const check = run(['check', '--config', config, '--json']);
+    expect([check.status, report(check.stdout).error?.message]).toEqual([
+      EXIT_CODE.usage,
+      expect.stringContaining('the pg package (node-postgres) is not installed'),
+    ]);
+    expect(check.stdout + check.stderr).not.toContain(fixture.token);
+    expect(check.stderr).not.toMatch(/\n\s+at /);
+    const policies = run(['policies', '--config', config]);
+    expect([policies.status, policies.stdout]).toEqual([EXIT_CODE.ok, scopePolicySql(fixture.scopes.fixed)]);
   });
 
   it('connect failures are exit 3 with the cause: a wrong password and a missing database stop at once; a closed port is retried', async () => {
@@ -570,7 +752,7 @@ describeDb('the project-scope CLI, built, against PostgreSQL [PG_TEST_URL requir
   }, 30_000);
 
   it('the scrubber is the choke point: a field printed on purpose (the database name) that equals PGPASSWORD comes out as ***', async () => {
-    const value = `Choke-${fixture.token}`;
+    const value = `Ch"o\\ke-${fixture.token}`;
     const url = new URL(fixture.url(fixture.roles.fixedApp, fixture.databases.fixed));
     url.password = '';
     url.pathname = `/${value}`;
@@ -587,6 +769,16 @@ describeDb('the project-scope CLI, built, against PostgreSQL [PG_TEST_URL requir
     ]);
     expect(run.stderr).toContain(`:${fixture.port}/*** as ${fixture.roles.fixedApp}`);
     expect(run.files['report.json']).toBe(run.stdout);
+    // The same with JSON log lines: every message is scrubbed before it is serialised (JSON escapes `"` and `\`).
+    const logged = await runBuiltCli(
+      ['check', '--config', configFile(dir, fixture.scopes.fixed), '--json', '--log-format', 'json'],
+      { env: { DATABASE_URL: url.toString(), PGPASSWORD: value }, cwd: dir, secrets: [value, fixture.token] },
+    );
+    const lines = logged.stderr
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { msg: string });
+    expect(lines.some((line) => line.msg.includes(`/*** as ${fixture.roles.fixedApp}`))).toBe(true);
   });
 
   it('--debug adds the stack of a failure, still without the password', async () => {
@@ -722,7 +914,8 @@ describeDb('the project-scope CLI, built, against PostgreSQL [PG_TEST_URL requir
       checkedAs: null,
       serverVersionNum: null,
       problems: [],
-      summary: { total: 0, undetermined: 0, byCode: {} },
+      warnings: [],
+      summary: { total: 0, warnings: 0, undetermined: 0, byCode: {} },
     };
     expect(validate(base)).toBe(true);
     const { outcome: _outcome, ...withoutOutcome } = base;

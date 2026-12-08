@@ -32,9 +32,10 @@ Check and output:
   --source-root DIR          base of SARIF paths (default: current directory; the repository root in CI)
   --log-format text|json     diagnostics on stderr (default: text)
   --debug                    stack traces in errors
+  --fail-on-warnings         a warning (the checked role owns a scope table) is a finding: exit 10
 
 Exit codes: 0 ready, 10 not ready, 11 could not determine, 3 cannot connect,
-            8 interrupted, 2 usage, 1 internal error
+            8 interrupted, 2 usage (also a missing pg package), 1 internal error
 `,
   policies: `Usage: project-scope policies [scope] [options]
 

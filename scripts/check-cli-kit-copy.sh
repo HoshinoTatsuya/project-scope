@@ -1,25 +1,47 @@
 #!/usr/bin/env bash
-# src/cli-kit is shared by the command-line tools of the package family and copied verbatim between their
-# repositories. This compares this repository's copy with another repository's: any difference, or a missing
-# copy there, fails. It does not skip when the other repository is absent ("not compared" must not read as
-# "identical"); the CI job clones the other repository first and fails if it cannot.
+# Part of src/cli-kit is shared VERBATIM by the packages that ship a command-line tool (pg-migrate, project-scope):
+# the files named in src/cli-kit/shared-files.txt (the secret scrubbing, the connection-string checks, the atomic
+# report file). This compares the list and every file in it with another repository's copy: a difference, a
+# missing file or a missing list there fails. It does not skip when the other repository is absent ("not
+# compared" must not read as "identical"); the CI job clones the other repository first and fails if it cannot.
 #
 # Run: scripts/check-cli-kit-copy.sh <path of the other repository>
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OTHER="${1:?usage: scripts/check-cli-kit-copy.sh <path of the other repository>}"
-if [[ ! -d "${OTHER}/src/cli-kit" ]]; then
-  echo "cli-kit copy: ${OTHER}/src/cli-kit does not exist" >&2
+LIST="src/cli-kit/shared-files.txt"
+for side in "${ROOT}" "${OTHER}"; do
+  if [[ ! -f "${side}/${LIST}" ]]; then
+    echo "cli-kit copy: ${side}/${LIST} does not exist" >&2
+    exit 1
+  fi
+done
+files=()
+while IFS= read -r line; do
+  if [[ -n "${line}" && "${line}" != \#* ]]; then
+    files+=("${line}")
+  fi
+done <"${ROOT}/${LIST}"
+if [[ "${#files[@]}" -lt 6 ]]; then
+  echo "cli-kit copy: only ${#files[@]} shared files listed, the comparison would prove nothing" >&2
   exit 1
 fi
-count="$(find "${ROOT}/src/cli-kit" -type f | wc -l | tr -d ' ')"
-if [[ "${count}" -lt 10 ]]; then
-  echo "cli-kit copy: only ${count} files in ${ROOT}/src/cli-kit, the comparison would prove nothing" >&2
+failed=0
+for file in "${files[@]}"; do
+  for side in "${ROOT}" "${OTHER}"; do
+    if [[ ! -f "${side}/src/cli-kit/${file}" ]]; then
+      echo "cli-kit copy: ${side}/src/cli-kit/${file} is listed but missing" >&2
+      failed=1
+    fi
+  done
+  if [[ -f "${ROOT}/src/cli-kit/${file}" && -f "${OTHER}/src/cli-kit/${file}" ]] &&
+    ! cmp -s "${ROOT}/src/cli-kit/${file}" "${OTHER}/src/cli-kit/${file}"; then
+    echo "cli-kit copy: src/cli-kit/${file} differs" >&2
+    diff "${ROOT}/src/cli-kit/${file}" "${OTHER}/src/cli-kit/${file}" >&2 || true
+    failed=1
+  fi
+done
+if [[ "${failed}" -ne 0 ]]; then
   exit 1
 fi
-if diff -r "${ROOT}/src/cli-kit" "${OTHER}/src/cli-kit"; then
-  echo "cli-kit copy: identical (${count} files)"
-else
-  echo "cli-kit copy: ${ROOT}/src/cli-kit and ${OTHER}/src/cli-kit differ" >&2
-  exit 1
-fi
+echo "cli-kit copy: ${#files[@]} shared files identical"

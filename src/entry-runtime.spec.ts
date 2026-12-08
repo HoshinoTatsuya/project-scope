@@ -6,10 +6,12 @@ import { dirname, join, resolve } from 'node:path';
  * `@jest/globals`: importing it outside the jest runner fails at module load.
  * The gate harness for jest is only at its own entry `/gate/jest`.
  *
- * The walk goes over the relative imports of the sources from the entry file.
+ * The walk goes over the relative imports of the sources from the entry file, and over `require('…')` and
+ * `import('…')` anywhere in a line: a package loaded lazily (the CLI's `pg`) is still reached.
  */
 const SRC = __dirname;
-const IMPORT = /(?:^|\n)\s*(?:(?:import|export)\b[^'"]*?from\s+|require\()['"]([^'"]+)['"]/g;
+const IMPORT =
+  /(?:^|\n)\s*(?:(?:import|export)\b[^'"]*?from\s+)['"]([^'"]+)['"]|\b(?:require|import)\(['"]([^'"]+)['"]\)/g;
 
 const packagesReachedFrom = (entry: string): { files: number; packages: Set<string> } => {
   const seen = new Set<string>();
@@ -20,7 +22,7 @@ const packagesReachedFrom = (entry: string): { files: number; packages: Set<stri
     }
     seen.add(file);
     for (const match of readFileSync(file, 'utf8').matchAll(IMPORT)) {
-      const specifier = match[1] as string;
+      const specifier = (match[1] ?? match[2]) as string;
       if (specifier.startsWith('.')) {
         visit(`${resolve(dirname(file), specifier)}.ts`);
       } else {
@@ -45,7 +47,7 @@ describe('package entries outside jest', () => {
     expect([...reached.packages].filter((name) => !name.startsWith('node:'))).toEqual([]);
   });
 
-  it('the CLI reaches pg and no other package: npx installs no drizzle-orm and no pg-runtime for it', () => {
+  it('the CLI reaches pg (required lazily, when check connects) and no other package: npx installs no drizzle-orm and no pg-runtime for it', () => {
     const reached = packagesReachedFrom('cli/project-scope.ts');
     expect(reached.files).toBeGreaterThan(20);
     expect([...reached.packages].filter((name) => !name.startsWith('node:'))).toEqual(['pg']);

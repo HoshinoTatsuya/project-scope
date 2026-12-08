@@ -7,10 +7,12 @@ import { SCOPE_PROBLEM_TEXT } from '../constants/scope-problem-text.constant';
 import type { CheckRunState } from './check-run-state.type';
 import { configLine } from './config-line';
 import { logicalName } from './logical-name';
+import { OWNER_WARNING_CODE } from './owner-warning-code.constant';
 
 /**
  * The verdict as SARIF 2.1.0 (GitHub code scanning, GitLab through a converter):
  * - every finding code is a rule, listed always, with or without results: the rule ids are the codes;
+ *   the warning `session-owns-table` is a rule too, its results `level: "warning"`;
  * - every result is `kind: "fail"`, `level: "error"` — "could not determine" too (rule
  *   `undetermined`): SARIF allows only `level: "none"` for other kinds, and that would read as clean;
  * - the physical location is the line of `scope.json` that the database fails to satisfy
@@ -22,6 +24,8 @@ import { logicalName } from './logical-name';
  */
 export function checkSarif(state: CheckRunState, toolVersion: string): Record<string, unknown> {
   const codes: string[] = Object.values(SCOPE_PROBLEM);
+  // The finding codes, then the warning codes: rules are listed whether or not a run has results for them.
+  const rules: string[] = [...codes, OWNER_WARNING_CODE];
   const checked =
     state.outcome === 'ready' || state.outcome === 'not-ready' || state.outcome === 'undetermined';
   const undetermined = state.problems.some((problem) => problem.code === SCOPE_PROBLEM.undetermined);
@@ -51,12 +55,17 @@ export function checkSarif(state: CheckRunState, toolVersion: string): Record<st
             name: 'project-scope',
             version: toolVersion,
             informationUri: 'https://github.com/HoshinoTatsuya/project-scope',
-            rules: codes.map((code) => ({
+            rules: rules.map((code) => ({
               id: code,
               name: code.replace(/(?:^|-)([a-z])/g, (_match, letter: string) => letter.toUpperCase()),
-              shortDescription: { text: SCOPE_PROBLEM_TEXT[code as keyof typeof SCOPE_PROBLEM_TEXT] },
+              shortDescription: {
+                text:
+                  code === OWNER_WARNING_CODE
+                    ? 'The checked role owns a scope table (or is a member of its owner): with one statement it can switch the protection off'
+                    : SCOPE_PROBLEM_TEXT[code as keyof typeof SCOPE_PROBLEM_TEXT],
+              },
               helpUri: 'https://github.com/HoshinoTatsuya/project-scope#rls-pitfalls-checked-at-startup',
-              defaultConfiguration: { level: 'error' },
+              defaultConfiguration: { level: code === OWNER_WARNING_CODE ? 'warning' : 'error' },
             })),
           },
         },
@@ -72,11 +81,14 @@ export function checkSarif(state: CheckRunState, toolVersion: string): Record<st
         ...(artifact?.uriBaseId === undefined
           ? {}
           : { originalUriBaseIds: { SRCROOT: { uri: root.endsWith('/') ? root : `${root}/` } } }),
-        results: state.problems.map((problem) => ({
+        results: [
+          ...state.problems.map((problem) => ({ ...problem, level: 'error' })),
+          ...state.warnings.map((warning) => ({ ...warning, level: 'warning' })),
+        ].map((problem) => ({
           ruleId: problem.code,
-          ruleIndex: codes.indexOf(problem.code),
+          ruleIndex: rules.indexOf(problem.code),
           kind: 'fail',
-          level: 'error',
+          level: problem.level,
           message: { text: `${problem.table === null ? '' : `${problem.table}: `}${problem.detail}` },
           locations: [
             {

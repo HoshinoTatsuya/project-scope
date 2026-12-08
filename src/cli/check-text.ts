@@ -22,6 +22,7 @@ export function checkText(state: CheckRunState): string {
       (problem) =>
         `  [${problem.code}]${problem.table === null ? '' : ` ${problem.table}:`} ${problem.detail}`,
     ),
+    ...state.warnings.map((warning) => `  warning [${warning.code}] ${warning.table}: ${warning.detail}`),
   ];
   return `${lines.join('\n')}\n`;
 }

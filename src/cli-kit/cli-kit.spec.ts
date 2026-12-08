@@ -7,6 +7,7 @@ import { connectionFromEnv } from './connection-from-env';
 import { createScrubber } from './create-scrubber';
 import { errorText } from './error-text';
 import { EXIT_CODE } from './exit-code.constant';
+import { logLine } from './log-line';
 import { looksLikeConnectionString } from './looks-like-connection-string';
 import { nodeVersionProblem } from './node-version-problem';
 import { parseMs } from './parse-ms';
@@ -29,7 +30,7 @@ describe('cli-kit', () => {
 
   it('the scrubber removes the password in every form a report or a driver may carry', () => {
     const scrub = createScrubber(
-      secretForms({ DATABASE_URL: URL_WITH_PASSWORD, PGPASSWORD: 'other-Secret-9' }, ['DATABASE_URL']),
+      secretForms({ DATABASE_URL: URL_WITH_PASSWORD, PGPASSWORD: 'other-Secret-9' }, ['DATABASE_URL'], []),
     );
     const texts = [
       PASSWORD,
@@ -47,10 +48,10 @@ describe('cli-kit', () => {
 
   it('query-string passwords and a password-less URL', () => {
     const url = 'postgres://app@db/app?password=Qs3cretValue&sslpassword=K3yPass';
-    const scrub = createScrubber(secretForms({ DATABASE_URL: url }, ['DATABASE_URL']));
+    const scrub = createScrubber(secretForms({ DATABASE_URL: url }, ['DATABASE_URL'], []));
     expect(scrub('Qs3cretValue K3yPass')).toBe('*** ***');
     // Without a password only the URL itself (and its encoding) is a secret form; longest first.
-    expect(secretForms({ DATABASE_URL: 'postgres://app@db/app' }, ['DATABASE_URL'])).toEqual([
+    expect(secretForms({ DATABASE_URL: 'postgres://app@db/app' }, ['DATABASE_URL'], [])).toEqual([
       'postgres%3A%2F%2Fapp%40db%2Fapp',
       'postgres://app@db/app',
     ]);
@@ -75,6 +76,7 @@ describe('cli-kit', () => {
     expect(fails({ DATABASE_URL: '  ' })).toMatch(/is empty/);
     expect(fails({ DATABASE_URL: `app:${TOKEN}@db/app` })).toMatch(/must start with postgres/);
     expect(fails({ DATABASE_URL: `postgres://app:${TOKEN}@db:port/app` })).toMatch(/not a valid URL/);
+    expect(fails({ DATABASE_URL: `postgres://app:5544/${TOKEN}@db/app` })).toMatch(/after the host part/);
     expect(fails({}, { urlEnv: URL_WITH_PASSWORD })).toMatch(/takes the NAME/);
     expect(fails({ PGHOST: 'db' }, { pgEnv: true })).toMatch(/PGDATABASE/);
     expect(connectionFromEnv({ DATABASE_URL: URL_WITH_PASSWORD }, {}).display).toEqual({
@@ -94,6 +96,30 @@ describe('cli-kit', () => {
       connectionString: undefined,
       display: { host: 'db', port: 5432, database: 'app', user: null, source: 'pg-env' },
     });
+  });
+
+  it('a JSON log line is scrubbed BEFORE serialising: the escaped form of a quote or a backslash survives otherwise', () => {
+    const password = 'Ab"Cd\\Ef9x';
+    // A scrubber that knows only the raw form: the line must not depend on the JSON-escaped forms.
+    const scrub = createScrubber([password]);
+    const line = logLine(
+      'json',
+      'project-scope',
+      'error',
+      `database "${password}" does not exist`,
+      new Date(0),
+      scrub,
+    );
+    expect(line).not.toContain('Ef9x');
+    expect(JSON.parse(line)).toEqual({
+      ts: '1970-01-01T00:00:00.000Z',
+      level: 'error',
+      tool: 'project-scope',
+      msg: 'database "***" does not exist',
+    });
+    expect(logLine('text', 'project-scope', 'warn', `x ${password} y`, new Date(0), scrub)).toBe(
+      'project-scope: warn: x *** y\n',
+    );
   });
 
   it('a URL error is rendered by its fields: util.inspect would carry the input with the password', () => {

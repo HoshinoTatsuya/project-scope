@@ -53,6 +53,33 @@ All notable changes to this package are documented here. The format follows
 - `pnpm test` builds the package first (the CLI specs run the built bin and fail when it is missing or older than
   the sources).
 
+### Fixed (an adversarial review of the CLI before release; each has a spec that spawns the built bin)
+- A password with an unencoded `/`, `?` or `#` before the `@` (`postgres://app:5544/xy@db/app`) parsed as host
+  `app`, port `5544`, database `xy@db/app` and was printed whole in stderr, JSON, SARIF and `--json-file`: the
+  scrubber looked for the password only up to the first `/`. Such a URL is now exit 2 before connecting, and the
+  scrubber takes the part after every `@` as a candidate.
+- `--json-file` naming an existing directory gave two JSON documents on stdout and exit 1 (the rename failed after
+  the verdict and the failure path printed again). The directory is exit 2 before connecting, the same file for
+  `--json-file` and `--sarif-file` is exit 2 with that reason, a rename that fails at the end leaves the verdict and
+  its exit code with an error line on stderr, and a run prints exactly one document.
+- Without the `pg` package the bin crashed with a Node stack (exit 1), even for `policies`. `pg` is now loaded only
+  to connect: `check` is exit 2 naming the package, `policies` runs.
+- A key given twice in `scope.json` was accepted and the last one won (two `"tables"`): refused (exit 2).
+- A `user:password@host` argument with `/` or `\` in the password was not recognised as a connection string.
+- JSON documents and JSON log lines are scrubbed before they are serialised, and the scrubber knows the JSON-escaped
+  and the half-decoded (`decodeURI`) forms of the password.
+- The part of `src/cli-kit` that handles secrets, connection strings and report files is now identical to the other
+  CLI package's copy (`src/cli-kit/shared-files.txt`); `scripts/check-cli-kit-copy.sh` compares only those files,
+  and the CI job is green when they match (it compared the whole folder, which was never meant to be equal).
+
+### Added (with the review)
+- `check` warns when the checked role owns a scope table or is a member of its owner (`session-owns-table`): with
+  FORCE the policies apply to it, but one statement of that role switches them off. A warning is a stdout line, a
+  `warnings` entry in the JSON report (`summary.warnings`) and a SARIF result with `level: "warning"`; the exit code
+  stays 0 unless `--fail-on-warnings`.
+- The README names the limit that tables without the scope column are not judged (a trigger copying scope rows into
+  one is not seen).
+
 ### Migration notes
 - Nothing to change for existing users. To run the check from CI instead of (or next to) the startup call, write
   `scope.json` from `scopeConfig(scope)` and keep it honest with

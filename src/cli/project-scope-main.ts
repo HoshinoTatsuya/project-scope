@@ -1,8 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { Client } from 'pg';
-
 import { createScrubber } from '../cli-kit/create-scrubber';
 import { errorText } from '../cli-kit/error-text';
 import { secretForms } from '../cli-kit/secret-forms';
@@ -16,7 +14,7 @@ import { urlEnvNames } from './url-env-names';
  */
 function startProjectScopeCli(): void {
   const argv = process.argv.slice(2);
-  const scrub = createScrubber(secretForms(process.env, urlEnvNames(argv)));
+  const scrub = createScrubber(secretForms(process.env, urlEnvNames(argv), argv));
   process.removeAllListeners('warning');
   process.on('warning', (warning) => {
     process.stderr.write(
@@ -43,7 +41,17 @@ function startProjectScopeCli(): void {
     stdout: (text) => process.stdout.write(text),
     stderr: (text) => process.stderr.write(text),
     readFile: (path) => readFileSync(path),
+    driverProblem: () => {
+      try {
+        require.resolve('pg');
+        return null;
+      } catch {
+        return 'the pg package (node-postgres) is not installed where project-scope is: install it next to project-scope (npm i pg); check connects with it, policies does not need it';
+      }
+    },
     connect: async (settings, attemptTimeoutMs) => {
+      // Loaded here, not at the top: policies runs without pg, and check refuses a missing pg first (driverProblem).
+      const { Client } = require('pg') as typeof import('pg');
       const client = new Client({
         ...(settings.connectionString === undefined ? {} : { connectionString: settings.connectionString }),
         // A name in the URL wins (node-postgres lets the connection string override these fields).

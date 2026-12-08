@@ -1,14 +1,17 @@
 import { CliUsageError } from './cli-usage.error';
 import type { ConnectionSettings } from './connection-settings.type';
 import { ENV_NAME_PATTERN } from './env-name-pattern.constant';
+import { postgresUrlProblem } from './postgres-url-problem';
 
 /**
  * The connection from the environment only (an argument is visible in the process list and CI logs):
  * - `urlEnv` (default `DATABASE_URL`) names the variable with the URL. Unset or EMPTY is a refusal:
  *   an unset secret in GitHub Actions expands to an empty string, and an empty URL must not fall
  *   through to the driver's defaults (localhost, the OS user);
- * - only `postgres://` and `postgresql://`, and the URL must parse: without a scheme node-postgres
- *   reads `user:password@host/db` as a database name that holds most of the password;
+ * - only `postgres://` and `postgresql://`, the URL must parse, and no `@` after the host part
+ *   (`postgresUrlProblem`): without a scheme node-postgres reads `user:password@host/db` as a database
+ *   name that holds most of the password, and an unencoded `/` in the password makes the rest of it
+ *   the port and the database;
  * - `pgEnv` uses the libpq variables as node-postgres reads them; PGHOST and PGDATABASE must be set.
  * No message carries the value of the variable.
  */
@@ -54,18 +57,11 @@ export function connectionFromEnv(
       `${name} is empty (an unset secret in GitHub Actions expands to an empty string)`,
     );
   }
-  if (!/^postgres(?:ql)?:\/\//i.test(value)) {
-    throw new CliUsageError(`${name} must start with postgres:// or postgresql://`);
+  const problem = postgresUrlProblem(name, value);
+  if (problem !== null) {
+    throw new CliUsageError(problem);
   }
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    // The error object holds the input (`error.input`): it is not printed, not even as a cause.
-    throw new CliUsageError(
-      `${name} is not a valid URL; percent-encode reserved characters of the password (encodeURIComponent)`,
-    );
-  }
+  const url = new URL(value);
   const decode = (text: string): string => {
     try {
       return decodeURIComponent(text);

@@ -40,8 +40,14 @@ export function checkReport(state: CheckRunState, toolVersion: string): Record<s
       table: problem.table,
       detail: problem.detail,
     })),
+    warnings: state.warnings.map((warning) => ({
+      code: warning.code,
+      table: warning.table,
+      detail: warning.detail,
+    })),
     summary: {
       total: state.problems.length,
+      warnings: state.warnings.length,
       undetermined: byCode.undetermined ?? 0,
       byCode,
     },

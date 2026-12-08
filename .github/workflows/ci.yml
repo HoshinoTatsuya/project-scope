@@ -97,9 +97,9 @@ jobs:
       - run: pnpm run test:consumers
 
   cli-kit:
-    # src/cli-kit is copied verbatim between the packages that ship a command-line tool (the exit codes, the
-    # connection from the environment, the secret scrubber). The job clones the other repository and fails if it
-    # cannot: a comparison that silently did not happen would read as "identical".
+    # Part of src/cli-kit (shared-files.txt: the secret scrubber, the connection-string checks, the atomic report
+    # file) is copied verbatim between the packages that ship a command-line tool. The job clones the other
+    # repository and fails if it cannot: a comparison that silently did not happen would read as "identical".
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

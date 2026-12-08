@@ -9,7 +9,8 @@ import { PG_TEST_URL } from './pg-test-url';
 
 export const createCliFixture = async (): Promise<CliFixture> => {
   const token = randomBytes(8).toString('hex');
-  const secret = `P:/?#[]@!$&'()*+,;=%-${token}`;
+  // `"` and `\` change inside a JSON string: a scrubber run over serialised JSON would miss the raw form.
+  const secret = `P:/?#[]@!$&'()*+,;="\\%-${token}`;
   const suffix = randomBytes(4).toString('hex');
   const base = new URL(PG_TEST_URL as string);
   const roles = {

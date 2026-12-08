@@ -19,6 +19,6 @@ export const CHECK_FLAGS: CliArgsSpec = Object.freeze({
     'log-format',
   ]),
   lists: Object.freeze(['table']),
-  flags: Object.freeze(['pg-env', 'debug', 'help', 'json']),
+  flags: Object.freeze(['pg-env', 'debug', 'help', 'json', 'fail-on-warnings']),
   maxPositionals: 1,
 });

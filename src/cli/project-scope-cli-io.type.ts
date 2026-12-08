@@ -10,6 +10,8 @@ export interface ProjectScopeCliIo {
   readonly stdout: (text: string) => void;
   readonly stderr: (text: string) => void;
   readonly readFile: (path: string) => Uint8Array;
+  /** Why `connect` cannot work (the driver package is missing), or null: checked before connecting (exit 2). */
+  readonly driverProblem: () => string | null;
   readonly connect: (settings: ConnectionSettings, attemptTimeoutMs: number) => Promise<CliSession>;
   /** Subscribes to SIGINT/SIGTERM; returns the unsubscribe function. */
   readonly onSignal: (handler: (signal: string) => void) => () => void;

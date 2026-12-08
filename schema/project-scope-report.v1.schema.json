@@ -22,6 +22,7 @@
     "checkedAs",
     "serverVersionNum",
     "problems",
+    "warnings",
     "summary"
   ],
   "properties": {
@@ -116,12 +117,27 @@
         }
       }
     },
+    "warnings": {
+      "type": "array",
+      "description": "Not findings unless --fail-on-warnings: session-owns-table (the checked role owns a scope table or is a member of its owner).",
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": ["code", "table", "detail"],
+        "properties": {
+          "code": { "type": "string", "minLength": 1 },
+          "table": { "type": "string" },
+          "detail": { "type": "string" }
+        }
+      }
+    },
     "summary": {
       "type": "object",
       "additionalProperties": true,
-      "required": ["total", "undetermined", "byCode"],
+      "required": ["total", "warnings", "undetermined", "byCode"],
       "properties": {
         "total": { "type": "integer", "minimum": 0 },
+        "warnings": { "type": "integer", "minimum": 0 },
         "undetermined": { "type": "integer", "minimum": 0 },
         "byCode": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 1 } }
       }
