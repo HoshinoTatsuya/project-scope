@@ -1,0 +1,130 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/HoshinoTatsuya/project-scope/schema/project-scope-report.v1.schema.json",
+  "title": "project-scope report, schemaVersion 1",
+  "description": "The JSON report of the project-scope CLI (stdout with --format json, and --json-file). Consumers ignore unknown fields; fields are not removed or retyped within schemaVersion 1; enums may grow, and an unknown outcome is a failure.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "schemaVersion",
+    "tool",
+    "toolVersion",
+    "command",
+    "outcome",
+    "exitCode",
+    "startedAt",
+    "durationMs",
+    "connection",
+    "error",
+    "signal",
+    "scope",
+    "config",
+    "checkedAs",
+    "serverVersionNum",
+    "problems",
+    "summary"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "tool": { "const": "project-scope" },
+    "toolVersion": { "type": "string", "minLength": 1 },
+    "command": { "type": ["string", "null"], "enum": ["check", "policies", null] },
+    "outcome": {
+      "type": "string",
+      "enum": ["ready", "not-ready", "undetermined", "connect-failed", "usage-error", "interrupted", "internal-error"]
+    },
+    "exitCode": { "type": "integer", "enum": [0, 1, 2, 3, 8, 10, 11] },
+    "startedAt": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$" },
+    "durationMs": { "type": "integer", "minimum": 0 },
+    "connection": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": true,
+          "required": ["host", "port", "database", "user", "source"],
+          "properties": {
+            "host": { "type": ["string", "null"] },
+            "port": { "type": ["integer", "null"] },
+            "database": { "type": ["string", "null"] },
+            "user": { "type": ["string", "null"] },
+            "source": { "type": "string", "minLength": 1 }
+          }
+        }
+      ]
+    },
+    "error": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": true,
+          "required": ["code", "reason", "message", "sqlState", "detail", "hint", "attempts"],
+          "properties": {
+            "code": { "type": "string", "enum": ["usage", "connect", "interrupted", "internal"] },
+            "reason": { "type": ["string", "null"] },
+            "message": { "type": "string", "minLength": 1 },
+            "sqlState": { "type": ["string", "null"] },
+            "detail": { "type": ["string", "null"] },
+            "hint": { "type": ["string", "null"] },
+            "attempts": { "type": ["integer", "null"], "minimum": 1 }
+          }
+        }
+      ]
+    },
+    "signal": { "type": ["string", "null"] },
+    "scope": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": true,
+          "required": ["setting", "column", "columnType", "tables", "maintenanceRole"],
+          "properties": {
+            "setting": { "type": "string" },
+            "column": { "type": "string" },
+            "columnType": { "type": "string" },
+            "tables": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+            "maintenanceRole": { "type": ["string", "null"] }
+          }
+        }
+      ]
+    },
+    "config": { "type": ["string", "null"] },
+    "checkedAs": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": true,
+          "required": ["currentUser", "sessionUser"],
+          "properties": { "currentUser": { "type": "string" }, "sessionUser": { "type": "string" } }
+        }
+      ]
+    },
+    "serverVersionNum": { "type": ["integer", "null"] },
+    "problems": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": ["code", "table", "detail"],
+        "properties": {
+          "code": { "type": "string", "minLength": 1 },
+          "table": { "type": ["string", "null"] },
+          "detail": { "type": "string" }
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["total", "undetermined", "byCode"],
+      "properties": {
+        "total": { "type": "integer", "minimum": 0 },
+        "undetermined": { "type": "integer", "minimum": 0 },
+        "byCode": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 1 } }
+      }
+    }
+  }
+}

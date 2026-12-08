@@ -37,13 +37,22 @@ Call `assertScopeReady(pool, tenants)` at startup: it refuses to start on pitfal
 session `SET` only if its value already sits on the connection the check gets, and the guard for it is
 `withScope`.
 
+Not on drizzle, or not on Node? The same check runs as a command against the database your migrations built
+(Prisma, Kysely, Flyway, Django, Go), with JSON and SARIF reports for CI ([CLI](#cli-project-scope-check)):
+
+```sh
+# DATABASE_URL: the application role's login without the password; PGPASSWORD from your secret store
+npx @hoshinotatsuya/project-scope@0.6.0 check --config scope.json --sarif-file project-scope.sarif
+# exit 0 ready, 10 findings, 11 could not determine, 3 cannot connect, 2 wrong call
+```
+
 ## Why not X?
 
 | Instead of project-scope | What it does better | What it leaves to you |
 |---|---|---|
 | a `WHERE tenant_id = …` in every query | no roles, policies or database features; the planner sees the filter; works on any database and behind any pooler | one query, report or script that misses it reads or changes other tenants' rows, and nothing in the database stops it. This package keeps your `WHERE` and adds the database check behind it |
 | hand-written policies ([`CREATE POLICY`](https://www.postgresql.org/docs/current/ddl-rowsecurity.html)) | no dependency; any policy shape, including per-user policies | the [pitfalls below](#rls-pitfalls-checked-at-startup): the table owner and superusers bypass the policies, a policy written to tolerate a missing context returns every row, a session `SET` outlives the transaction, a view owned by a superuser and foreign keys go around RLS. Postgres does not re-check any of it for you |
-| [Supabase-style RLS](https://supabase.com/docs/guides/database/postgres/row-level-security) with `auth.uid()` | the policy knows the user, not only the tenant, so it is authorization as well; built for clients that query the database directly with the user's JWT | from your own backend something has to set the JWT claims for each transaction (the [drizzle RLS docs](https://orm.drizzle.team/docs/rls) show a wrapper that calls `set_config(…, true)` for it; its example splices the token into the SQL text with `sql.raw`, so bind it as a parameter instead); `auth.uid()` is `null` for a JWT without `sub`; the secret key's `service_role` has `bypassrls`; views bypass RLS unless `security_invoker = true` (all four from the Supabase page). This package is for server code on node-postgres and does not know users: authorization stays yours |
+| [Supabase-style RLS](https://supabase.com/docs/guides/database/postgres/row-level-security) with `auth.uid()` | the policy knows the user, not only the tenant, so it is authorization as well; built for clients that query the database directly with the user's JWT | from your own backend something has to set the JWT claims for each transaction (the [drizzle RLS docs](https://orm.drizzle.team/docs/rls) show a wrapper that calls `set_config(…, true)` for it; its example splices the token into the SQL text with `sql.raw`, so bind it as a parameter instead); `auth.uid()` is `null` for a JWT without `sub`; the secret key's `service_role` has `bypassrls`; views bypass RLS unless `security_invoker = true` (all four from the Supabase page). `withScope` is for server code on node-postgres (the check runs on any stack) and the package does not know users: authorization stays yours |
 | policy tests and lints: [pgTAP](https://pgtap.org/documentation.html) (`policies_are()`, `policy_roles_are()`, `policy_cmd_is()`, `is_superuser()`), [pgsql-test](https://github.com/constructive-io/constructive/tree/main/postgres/pgsql-test) (role switching for RLS in Node tests, `.setContext()`), Supabase's [splinter](https://github.com/supabase/splinter) (the SQL behind its advisors) | no driver or ORM tie; pgTAP has been the Postgres testing standard since 2009; splinter lints more of the catalog (functions, extensions, performance) | tests check what you wrote into them and lints report: none of them refuses a start, and none checks FORCE, the table owner, a session role with `BYPASSRLS`, foreign keys across tenants or `TRUNCATE` (no `relforcerowsecurity` in `splinter.sql`). `assertScopeReady` does, at startup |
 | drizzle's own RLS support (`pgPolicy`, `.enableRLS()`; [docs](https://orm.drizzle.team/docs/rls)) | the policies live next to the table and drizzle-kit generates them | `FORCE ROW LEVEL SECURITY` and `REVOKE TRUNCATE` (the drizzle RLS page does not mention FORCE; the migration gate flags the drizzle-kit form without it, [`migration-scope-violations.spec.ts`](src/gate/migration-scope-violations.spec.ts)), and setting the context. `scopePgPolicies(scope)` gives you the same policies as drizzle objects |
 
@@ -120,6 +129,10 @@ migrations before they reach a database.
   ([`withCrossScope`](#withcrossscopedb-scope--reason--work-options--promiset)).
 - Checks the catalog at startup and refuses with every problem it finds, never "ready" when it could not tell
   ([`assertScopeReady`](#assertscopereadypool-scope--timeoutms-canonicalfrom---promisevoid)).
+- Runs the same check without drizzle and without your code: over one session of any driver
+  ([`checkScopeCatalog`](#checkscopecatalogsession-scope--timeoutms-referencesession-signal---promisescopecheckreport),
+  entry `/check`, no package dependencies), and as the `project-scope check` command with JSON and SARIF reports
+  for CI ([CLI](#cli-project-scope-check)).
 - Checks the drizzle schema and every migration in CI: each table with the scope column is listed and protected
   from the migration that created it ([Gate](#gate-entries-gate-and-gatejest)).
 - Reads drizzle-kit, Flyway, golang-migrate and dbmate migration folders in the order those tools apply them
@@ -129,12 +142,13 @@ migrations before they reach a database.
 
 ## Contents
 
-- [Overview](#overview) · [Install](#install) · [Quick start](#quick-start)
+- [Overview](#overview) · [Install](#install) · [Quick start](#quick-start) · [CLI](#cli-project-scope-check)
 - [API](#api): [`defineProjectScope`](#defineprojectscopeoptions--projectscope),
   [`scopePolicySql`](#scopepolicysqlscope--tables---string), [`scopePgPolicies`](#scopepgpoliciesscope-entry-drizzle--pgpolicy),
   [`withScope`](#withscopedb-scope-scopeid-work-options--promiset),
   [`withCrossScope`](#withcrossscopedb-scope--reason--work-options--promiset),
   [`assertScopeReady`](#assertscopereadypool-scope--timeoutms-canonicalfrom---promisevoid),
+  [`checkScopeCatalog`](#checkscopecatalogsession-scope--timeoutms-referencesession-signal---promisescopecheckreport),
   [gate](#gate-entries-gate-and-gatejest), [errors](#errors)
 - [Guarantees and limits](#guarantees-and-limits) · [Failure behavior](#failure-behavior) · [Cost](#cost) ·
   [Adopting existing tables](#adopting-existing-tables)
@@ -161,6 +175,7 @@ startup** (and in a CI gate) that none of these holes exist.
 | Scope context per transaction only (`SET LOCAL`); a different nested scope is refused; changing the context inside the work is refused and rolled back | `withScope(db, scope, id, work)` on top of `transactionKeepingFailure` from `@hoshinotatsuya/pg-runtime` |
 | Cross-scope access for maintenance jobs — only under a dedicated role and with a reason | `withCrossScope(db, scope, { reason }, work)` |
 | Startup check — one pass over the catalog: everything that touches scope data, not only the listed tables | `assertScopeReady(pool, scope, options?)` |
+| The same check over any driver's session, and as a command for CI (JSON, SARIF) | `checkScopeCatalog(session, scope)` (entry `/check`); `npx @hoshinotatsuya/project-scope check` |
 | Coverage gate for the schema and migrations — plain functions, no test runner | `evaluateScopeCoverage`, `schemaScopeViolations`, `migrationScopeViolations`, `readMigrationFiles` (entry `/gate`) |
 | The same gate as a jest spec | `scopeCoverageGate({ scope, schema, migrations })` (entry `/gate/jest`) |
 
@@ -173,15 +188,22 @@ pnpm add -D @types/pg   # optional, for TypeScript
 
 | Peer | Range | Why |
 |---|---|---|
-| `@hoshinotatsuya/pg-runtime` | `^0.7.1 \|\| ^0.8.0 \|\| ^0.9.0 \|\| ^0.10.0 \|\| ^0.11.0` (0.10.0 or later for drizzle-orm 1.0) | transactions, session reset, pooler guard — **one copy per process** (nesting is detected through it) |
-| `drizzle-orm` | `>=0.45.2 <0.46 \|\| >=1.0.0-rc.6 <2` ([both lines](#requirements-drizzle-orm-045-and-10)) | the database handle (`drizzle({ client: pool })`), `scopePgPolicies`, the schema gate |
+| `@hoshinotatsuya/pg-runtime` | `^0.7.1` … `^0.13.0` (0.10.0 or later for drizzle-orm 1.0); optional since 0.6.0 | transactions, session reset, pooler guard — **one copy per process** (nesting is detected through it). Needed by the root entry; `/check` and the CLI do not load it |
+| `drizzle-orm` | `>=0.45.2 <0.46 \|\| >=1.0.0-rc.6 <2` ([both lines](#requirements-drizzle-orm-045-and-10)); optional since 0.6.0 | the database handle (`drizzle({ client: pool })`), `scopePgPolicies`, the schema gate. Needed by the root entry, `/drizzle` and `/gate`; `/check` and the CLI do not load it |
 | `pg` | `^8.18.0` | driver |
 | `@jest/globals` | `>=29` (optional) | only for the `/gate/jest` entry |
 | `@types/pg` | `>=8.15.0` (optional) | types |
 
-Entries: `@hoshinotatsuya/project-scope` (runtime), `/drizzle` (drizzle-kit policies), `/gate` (gate functions,
-loads outside jest), `/gate/jest` (ready-made jest spec). CommonJS with ESM type declarations; checked with
-`commonjs`, `node16`, `nodenext` and `bundler` resolution.
+Entries: `@hoshinotatsuya/project-scope` (runtime), `/check` (the catalog check over any driver, no package
+dependencies), `/drizzle` (drizzle-kit policies), `/gate` (gate functions, loads outside jest), `/gate/jest`
+(ready-made jest spec), `/schema/report.v1.json` (the JSON Schema of the CLI report), and the bin
+`project-scope`. CommonJS with ESM type declarations; checked with `commonjs`, `node16`, `nodenext` and `bundler`
+resolution.
+
+Only the check (a Prisma, Kysely or non-Node project): `npx @hoshinotatsuya/project-scope@0.6.0 check …` needs no
+install; for the in-process API `pnpm add @hoshinotatsuya/project-scope pg` is enough. drizzle-orm and pg-runtime
+are optional peers: a package manager no longer warns when a drizzle project forgets pg-runtime, and importing the
+root entry without it fails at load and names it.
 
 ## Quick start
 
@@ -345,6 +367,200 @@ scopeCoverageGate({
 Every example in this README is a file in [`examples/`](examples), type-checked against the package sources by
 `pnpm typecheck`.
 
+## CLI: `project-scope check`
+
+The startup check as a command for CI, deploy steps and Kubernetes jobs, on any stack whose database has the scope
+tables: it reads the catalog, not your code. Run it after the migrations, as the application role.
+
+<!-- help: check -->
+```text
+Usage: project-scope check [scope] [options]
+
+Scope (one of):
+  --config FILE              scope.json: {"version":1,"setting","column","columnType","tables",
+                             "maintenanceRole"?}
+  --setting NAME --column NAME --column-type TYPE --table NAME [--table NAME ...]
+                             [--maintenance-role NAME]
+
+Connection (from the environment only, never an argument):
+  --url-env NAME             env var with the URL of the APPLICATION role (default: DATABASE_URL)
+  --pg-env                   use PGHOST, PGPORT, PGUSER, PGPASSWORD, PGDATABASE instead
+  --reference-url-env NAME   a primary of the same database, when checking a hot standby
+  --connect-timeout-ms N     connect deadline with retries (default: 60000)
+
+Check and output:
+  --timeout-ms N             ceiling of the check (default: 30000)
+  --format text|json|sarif   result on stdout (default: text); --json is --format json
+  --json-file PATH           also write the JSON report
+  --sarif-file PATH          also write SARIF 2.1.0
+  --source-root DIR          base of SARIF paths (default: current directory; the repository root in CI)
+  --log-format text|json     diagnostics on stderr (default: text)
+  --debug                    stack traces in errors
+
+Exit codes: 0 ready, 10 not ready, 11 could not determine, 3 cannot connect,
+            8 interrupted, 2 usage, 1 internal error
+```
+
+**The scope** is a `scope.json` (or the flags; never both, never half of the flags):
+
+<!-- example: examples/ci/scope.json -->
+```json
+{
+  "version": 1,
+  "setting": "app.tenant_id",
+  "column": "tenant_id",
+  "columnType": "uuid",
+  "tables": [
+    "invoices",
+    "payments"
+  ],
+  "maintenanceRole": "app_maintenance"
+}
+```
+
+It fails closed: `version` other than 1, an unknown key (a typo such as `maintenaceRole` would drop the maintenance
+role check), a missing key, an empty `tables` and a file saved as UTF-16 (PowerShell 5 `Out-File`) are exit 2; a
+UTF-8 byte order mark is accepted. The tables are not discovered from the database: a list derived from the
+catalog agrees with whatever the catalog is. A table with the scope column outside the list is a finding
+(`unlisted-table`). A TypeScript project keeps one description with one assertion in its suite,
+`expect(readScopeConfig(readFileSync('scope.json', 'utf8'))).toEqual(scope)`, or writes the file from
+`scopeConfig(scope)`. `project-scope policies --config scope.json` prints the migration SQL of the same scope
+(`scopePolicySql`), with no database.
+
+**The connection comes from the environment only**: an argument is visible in the process list and in CI logs.
+
+- `DATABASE_URL` (or the variable `--url-env NAME` names), or `--pg-env` for `PGHOST`, `PGPORT`, `PGUSER`,
+  `PGPASSWORD`, `PGDATABASE` as node-postgres reads them (`PGHOST` and `PGDATABASE` must be set: otherwise the
+  driver silently picks localhost and the OS user).
+- Unset and **empty** are refusals (exit 2): an unset GitHub secret expands to an empty string. Only
+  `postgres://` and `postgresql://` URLs that parse; without a scheme node-postgres reads `user:password@host/db`
+  as a database name holding most of the password. A reserved character in the password must be percent-encoded
+  (`encodeURIComponent`).
+- Anything on the command line that looks like a connection string (`://`, `user:password@`, `password=`) is
+  refused and not echoed.
+- Recommended: the URL **without** the password in a plain variable and the password in `PGPASSWORD` from a
+  secret. GitHub masks the exact secret string only; a percent-decoded or re-encoded form is not masked.
+  Kubernetes: `env` from `secretKeyRef`, never `args`. A POSIX shell keeps `VAR=… command` in the history:
+  `read -rs PGPASSWORD; export PGPASSWORD`. cmd.exe: quote the whole assignment, `set "DATABASE_URL=postgres://…"`
+  (an unquoted `&` in the query string ends the command).
+- No output carries the password: every text — results, diagnostics, driver errors, `--debug` stacks, report
+  files — passes one scrubber that removes the whole URL, the password as written, percent-decoded and re-encoded,
+  `password`/`sslpassword` query values and `PGPASSWORD`. Host, port, database and user are printed (they answer
+  "which database did it check"; the server names them in its own errors). A very short password garbles the text
+  where it matches.
+- Connecting is retried up to `--connect-timeout-ms` (a CI service container may still be starting) only for
+  transient causes: DNS, a closed port, no answer, a server starting up, too many connections. A wrong password, a
+  missing database and a TLS error stop at once, with the cause in `error.reason` (`auth`, `database-missing`,
+  `tls`, `dns`, `refused`, `timeout`). node-postgres 8 reads `sslmode=require` as `verify-full`: the certificate
+  must verify (give `sslrootcert`), or use `uselibpqcompat=true&sslmode=require` for libpq's meaning.
+
+**Which role is checked: the login of the connection.** Use the role the application logs in as. A superuser or a
+migrator URL is not "a wrong setup that passes": a superuser is the finding `superuser`, a `BYPASSRLS` role
+`bypass-rls`. There is no `--role` (`SET ROLE`) option on purpose: the check also judges `session_user`, the
+login a session can return to with `SET ROLE NONE`. A hot standby cannot build the policy reference (it does not
+write): give a primary of the same database in another variable, `--reference-url-env PRIMARY_URL`.
+
+**Exit codes** (`EXIT_CODE` of the `/check` entry; one table for the family's command-line tools):
+
+<!-- exit-codes -->
+| Code | `EXIT_CODE` | Meaning |
+|---|---|---|
+| 0 | `ok` | ready: no finding |
+| 10 | `findings` | not ready: at least one finding other than `undetermined` |
+| 11 | `undetermined` | could not determine (no `TEMP` privilege, a query failed, the ceiling): a failure, not a pass |
+| 3 | `connect` | cannot connect within `--connect-timeout-ms`, or a wrong password, a missing database, TLS |
+| 8 | `interrupted` | SIGINT or SIGTERM: the check stopped, the connection was dropped (a second signal drops it at once) |
+| 2 | `usage` | wrong flags, scope, environment, Node below 24, an unwritable report path; nothing was contacted |
+| 1 | `internal` | a bug in the tool; also Node's own code for a crash |
+<!-- /exit-codes -->
+
+1 is not "findings" (as it is in some linters): Node exits with 1 on an uncaught exception, and a gate whose
+findings code is the crash code cannot tell "found problems" from "the checker broke".
+
+**Output.** The result goes to stdout: text by default, `--format json` (the same document as `--json-file`), or
+`--format sarif` (as `--sarif-file`). Diagnostics go to stderr (`--log-format json` for log shippers). In JSON and
+SARIF a document is printed on every path, a usage error included. Report files are written whole or not at all
+(a temporary file and a rename), and an unwritable path is exit 2 before connecting. No colours, no output that
+depends on a terminal.
+
+The JSON report has `schemaVersion: 1`; its JSON Schema ships in the package
+(`@hoshinotatsuya/project-scope/schema/report.v1.json`). Fields: `outcome` (`ready`, `not-ready`, `undetermined`,
+`connect-failed`, `usage-error`, `interrupted`, `internal-error`), `exitCode`, `connection` (host, port,
+database, user, source; never a URL), `error` (`code`, `reason`, `message`, `sqlState`, `detail`, `hint`,
+`attempts`), `scope`, `config`, `checkedAs`, `serverVersionNum`, `problems` (`code`, `table`, `detail`), `summary`.
+Consumers ignore unknown fields; an unknown `outcome` is a failure.
+
+**SARIF 2.1.0** (GitHub code scanning, GitLab through a converter): every finding code is a rule, listed always;
+the rule id is the code (`rls-not-forced`, …). A catalog finding has no source line, so its location is the line of
+`scope.json` the database fails to satisfy — the table's entry in `tables`, the `"tables"` line for a relation that
+is not listed, the `"setting"` line for role and session findings, the `"maintenanceRole"` line for the maintenance
+codes — and the database object (`public.payments`, `role:app`) is the logical location. Every result is
+`kind: "fail"`, `level: "error"`, "could not determine" too: SARIF allows only `level: "none"` for other kinds,
+and that would read as clean. A run that did not check (a wrong call, no connection) has no results and
+`executionSuccessful: false` with the reason. `partialFingerprints` hash the code, the table and the detail (not
+the host): the same finding on staging and in CI is one alert. With flags instead of `--config` the results carry
+only the logical location; whether GitHub code scanning accepts such results is not verified, so use `--config`
+for an upload.
+
+<!-- example: examples/ci/github-actions-rls-check.yml -->
+```yaml
+# Check row-level security as the APPLICATION role and show the findings in GitHub code scanning.
+# Copy into .github/workflows/. Any migration tool works: the check reads the database, not your code.
+name: rls-check
+on: [pull_request]
+permissions:
+  contents: read
+  security-events: write # upload-sarif
+jobs:
+  rls:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ci-only
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Apply migrations (they create the application role "app" and its grants)
+        run: npx --yes prisma migrate deploy # or drizzle-kit migrate, pg-migrate, flyway migrate, ...
+        env:
+          DATABASE_URL: postgres://postgres:ci-only@localhost:5432/postgres
+      - name: Check isolation as the application role
+        run: >-
+          npx --yes @hoshinotatsuya/project-scope@0.6.0 check
+          --config scope.json
+          --json-file project-scope.json
+          --sarif-file project-scope.sarif
+        env:
+          # A URL without the password, the password in PGPASSWORD: a URL printed by any tool leaks nothing.
+          # A throwaway CI database may use a literal; a real one takes it from secrets.
+          DATABASE_URL: postgres://app@localhost:5432/postgres
+          PGPASSWORD: app-ci-only
+      - uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: project-scope.sarif
+          category: project-scope
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: project-scope-report
+          path: project-scope.json
+```
+
+**Without a Node project** (Python, Go, Prisma on another runtime): `npx --yes @hoshinotatsuya/project-scope@0.6.0`
+needs only Node 24 (`actions/setup-node`); it installs the package and `pg`, nothing of drizzle (the consumer
+matrix runs the bin with only `pg` next to it). In a Node project with the package installed:
+`npx --no-install project-scope check …`. Which `pg` version npm picks under `npx`, and Yarn PnP, are not tested.
+Windows shells are not tested: paths are resolved with Node's `path`, the output has no colours and `\n` line
+endings; Ctrl+C is SIGINT, `taskkill /F` ends the process without a signal.
+
 ## API
 
 ### `defineProjectScope(options)` → `ProjectScope`
@@ -439,7 +655,64 @@ detail }[]`):
 
 `timeoutMs` defaults to 30 000. The policy reference is built by the server itself in a rolled-back `READ WRITE`
 transaction on a temporary table (needs `TEMP` on the database); a hot standby cannot write — pass
-`canonicalFrom: primaryPool`.
+`canonicalFrom: primaryPool`. The same check runs over any driver
+([`checkScopeCatalog`](#checkscopecatalogsession-scope--timeoutms-referencesession-signal---promisescopecheckreport))
+and from CI ([CLI](#cli-project-scope-check)); all three give the same problems.
+
+### `checkScopeCatalog(session, scope, { timeoutMs?, referenceSession?, signal? })` → `Promise<ScopeCheckReport>`
+
+The same check as `assertScopeReady` (one implementation; `assertScopeReady` is its pool front door, and a spec
+asserts that both answer the same list on the same databases), over **one session of any driver**: an object with
+`query(text, values) → Promise<{ rows }>`. Entry `@hoshinotatsuya/project-scope/check`; it loads no package at
+all. Findings are returned (`problems`, `checkedAs`, `serverVersionNum`, `sessionUnusable`), never thrown; it
+throws only for invalid arguments.
+
+<!-- example: examples/check-any-driver.ts -->
+```ts
+import { readFileSync } from 'node:fs';
+import { checkScopeCatalog, EXIT_CODE, readScopeConfig } from '@hoshinotatsuya/project-scope/check';
+import { Client } from 'pg';
+
+// The check from your own code, whatever ORM writes the queries: ONE connection as the application role, in
+// autocommit. A node-postgres Client fits as is; another driver needs query(text, values) → { rows }.
+export const checkIsolation = async (url: string): Promise<number> => {
+  const scope = readScopeConfig(readFileSync('scope.json', 'utf8'));
+  const client = new Client({ connectionString: url });
+  await client.connect();
+  try {
+    const report = await checkScopeCatalog(client, scope, { timeoutMs: 30_000 });
+    for (const problem of report.problems) {
+      console.error(`[${problem.code}] ${problem.table ?? '(session)'}: ${problem.detail}`);
+    }
+    if (report.problems.length === 0) {
+      return EXIT_CODE.ok;
+    }
+    const onlyUndetermined = report.problems.every((problem) => problem.code === 'undetermined');
+    return onlyUndetermined ? EXIT_CODE.undetermined : EXIT_CODE.findings;
+  } finally {
+    await client.end();
+  }
+};
+```
+
+- **The session**: one backend, in autocommit, under the application role. The check verifies it rather than
+  trusting it: the backend pid at the start and at the end, and `now()` in two consecutive statements (equal only
+  inside one transaction). A pool that sends the calls to different connections, or a session inside the caller's
+  transaction, is `undetermined` — and in the second case the check issues nothing else, so the caller's
+  transaction is not rolled back by it.
+- **Driver independence**: the values are text or null only (arrays go as text array literals, cast in SQL), and
+  every fact query returns one text column of JSON. A spec runs the check with a node-postgres client whose type
+  parsers return raw text for every type and gets the same answer as with the default parsers.
+- **Adapters** (one line each; only node-postgres is tested):
+  postgres.js `const s = await sql.reserve(); const session = { query: (t, v) => s.unsafe(t, [...v]).then((rows) =>
+  ({ rows })) }` (then `s.release()`); Kysely `db.connection().execute((c) => checkScopeCatalog({ query: (t, v) =>
+  c.executeQuery(CompiledQuery.raw(t, [...v])) }, scope))`. Prisma has no API that pins one autocommit connection
+  outside its own transaction: use the CLI.
+- `timeoutMs` (default 30 000) and `signal` stop the check: no further query goes out, the answer is
+  `undetermined` and `sessionUnusable: true` — close the session, a query may still run on it.
+- `referenceSession`: a session on the primary for a hot standby (the policy reference needs a write).
+- `readScopeConfig(text)` reads `scope.json` (fails closed, `ScopeConfigError`), `scopeConfig(scope)` writes it;
+  `SCOPE_PROBLEM_TEXT` has one line per finding code; `EXIT_CODE` is the CLI's table.
 
 ### Gate (entries `/gate` and `/gate/jest`)
 
@@ -516,8 +789,8 @@ Not provided — by design:
   switch;
 - **a point-in-time check**: `assertScopeReady` judges the catalog at the moment it runs. A migration applied
   while the application runs (a plain view, `NO FORCE`, a `GRANT TRUNCATE`) is not seen until the next check: run
-  it after every migration (a post-migration step, or the readiness probe of the next deployment), not only at
-  process start;
+  it after every migration (a post-migration step such as `project-scope check` in the deploy pipeline, or the
+  readiness probe of the next deployment), not only at process start;
 - **existence of other scopes' rows can leak through uniqueness and foreign keys** (`23505`, `23503`): use
   unpredictable keys (uuid) or keys with the scope column, foreign keys by the scope column pair;
 - channels that do not go through table rows: copy triggers into shared tables, `pg_notify`, `pg_stat_activity`
@@ -545,7 +818,10 @@ Fails closed everywhere:
   the probing connection is destroyed, not returned to the pool;
 - a broken connection during the startup check does not crash the process — it is reported as `undetermined`;
 - an invalid scope id, option, or a context change inside the work → an error before or instead of COMMIT;
-- the gate treats SQL it cannot read as a violation.
+- the gate treats SQL it cannot read as a violation;
+- the CLI: an unset or empty `DATABASE_URL`, a URL without the `postgres://` scheme, a connection string on the
+  command line, an unknown config key and a partial set of scope flags are exit 2 before connecting; "could not
+  determine" is exit 11, never 0; an interrupted check is exit 8.
 
 ## Cost
 
@@ -677,7 +953,7 @@ The API of this package is the same on both lines.
 
 ## Compatibility
 
-- Node.js ≥ 24.
+- Node.js ≥ 24 (the CLI refuses an older Node with exit 2 before loading anything else).
 - PostgreSQL 15, 16, 17, 18 and 19 (the full suite runs on each, CI on the minors 15.20, 16.16, 17.12, 18.7 and
   19.0); real PgBouncer 1.26.1 (pinned by digest) in transaction mode in front of 15–19; hot standby on 15–19; the
   [`repro/`](repro) scripts pass on 19.0 too. Below 15 there is no `security_invoker` for views. Run a current minor:
@@ -692,12 +968,13 @@ The API of this package is the same on both lines.
 pnpm install
 pnpm typecheck        # sources, examples, README examples verbatim; against drizzle-orm 0.45 and 1.0
 pnpm lint
-pnpm test             # needs Docker: a throwaway postgres:17.12-alpine (PG_TEST_URL — an existing server);
-                      # the suite against drizzle-orm 0.45, then against 1.0
+pnpm test             # builds, then needs Docker: a throwaway postgres:17.12-alpine (PG_TEST_URL — an existing
+                      # server); the suite against drizzle-orm 0.45, then against 1.0. The CLI spec spawns the
+                      # BUILT bin and checks every run's stdout, stderr and report files for the password
 pnpm test:replica     # needs Docker: primary + hot standby (streaming replication)
 pnpm test:pgbouncer   # needs Docker: PostgreSQL behind PgBouncer (edoburu/pgbouncer) in transaction mode
 pnpm test:consumers   # packs the build into throwaway commonjs/node16/nodenext/ESM projects,
-                      # with pg-runtime 0.11.0, 0.10.0 and 0.9.1
+                      # with pg-runtime 0.11.0, 0.10.0 and 0.9.1, and projects with only pg (/check, the bin)
 pnpm build
 pnpm build && scripts/with-postgres.sh node bench/withscope-cost.cjs   # the Cost tables
 pnpm build && scripts/with-postgres.sh node bench/policy-cost.cjs

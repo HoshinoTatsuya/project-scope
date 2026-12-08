@@ -14,7 +14,9 @@ const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as
   exports: Record<string, string | Conditions | { import: Conditions; require: Conditions }>;
   typesVersions?: Record<string, Record<string, string[]>>;
 };
-const SUBPATHS: readonly string[] = ['drizzle', 'gate', 'gate/jest'];
+const SUBPATHS: readonly string[] = ['check', 'drizzle', 'gate', 'gate/jest'];
+/** Data files exported as they are (no module behind them). */
+const FILES: readonly string[] = ['./schema/report.v1.json'];
 
 interface Conditions {
   types: string;
@@ -35,12 +37,14 @@ const conditionsOf = (target: unknown): Conditions[] => {
 describe('the package exports map', () => {
   it('the entries are exactly the root, the declared subpaths and package.json', () => {
     expect(Object.keys(manifest.exports).sort()).toEqual(
-      ['.', './package.json', ...SUBPATHS.map((name) => `./${name}`)].sort(),
+      ['.', './package.json', ...FILES, ...SUBPATHS.map((name) => `./${name}`)].sort(),
     );
   });
 
   it('each entry leads to an existing source module; the root equals main/types', () => {
-    const targets = Object.entries(manifest.exports).filter(([key]) => key !== './package.json');
+    const targets = Object.entries(manifest.exports).filter(
+      ([key]) => key !== './package.json' && !FILES.includes(key),
+    );
     for (const [, target] of targets) {
       for (const conditions of conditionsOf(target)) {
         expect(conditions.types.replace(/\.d\.m?ts$/, '')).toBe(conditions.default.replace(/\.js$/, ''));
@@ -52,6 +56,22 @@ describe('the package exports map', () => {
     const root = conditionsOf(manifest.exports['.']);
     expect(root[root.length - 1]).toEqual({ types: manifest.types, default: manifest.main });
     expect(targets.length).toBe(1 + SUBPATHS.length);
+  });
+
+  it('the exported data files exist and are in "files"; the bin is built from an existing source', () => {
+    const files = (manifest as unknown as { files: string[] }).files;
+    for (const key of FILES) {
+      const target = manifest.exports[key] as string;
+      expect(existsSync(join(ROOT, target))).toBe(true);
+      expect(files.some((entry) => target.replace(/^\.\//, '').startsWith(entry))).toBe(true);
+    }
+    const bin = (manifest as unknown as { bin: Record<string, string> }).bin;
+    expect(Object.keys(bin)).toEqual(['project-scope']);
+    expect(
+      existsSync(
+        join(ROOT, (bin['project-scope'] as string).replace(/^\.\/dist\//, 'src/').replace(/\.js$/, '.ts')),
+      ),
+    ).toBe(true);
   });
 
   it('typesVersions mirrors the subpaths', () => {

@@ -12,6 +12,7 @@ import { rejectionOf } from '../testing/rejection-of';
 import { createScopeTestDatabase } from '../testing/scope-test-database';
 import type { ScopeTestDatabase } from '../testing/scope-test-database.type';
 import type { ProjectScope } from '../types/project-scope.type';
+import { checkScopeCatalog } from './check-scope-catalog';
 
 const REPLICA_URL = process.env.PG_REPLICA_URL;
 const describeReplica = REPLICA_URL ? describe : describe.skip;
@@ -75,6 +76,23 @@ describeReplica('assertScopeReady and withScope on a hot standby [PG_REPLICA_URL
   it('the reference cannot be built on the replica — undetermined; with canonicalFrom of the primary — ready', async () => {
     expect(await problemsOf(replicaApp, scope)).toEqual([[SCOPE_PROBLEM.undetermined, null]]);
     expect(await problemsOf(replicaApp, scope, { canonicalFrom: database.app })).toBe('ready');
+  });
+
+  it('checkScopeCatalog on the replica: undetermined alone; with a reference session on the primary — ready', async () => {
+    const replica = await replicaApp.connect();
+    const primary = await database.app.connect();
+    try {
+      const alone = await checkScopeCatalog(replica, scope);
+      expect(alone.problems.map((problem) => [problem.code, problem.table])).toEqual([
+        [SCOPE_PROBLEM.undetermined, null],
+      ]);
+      expect(alone.problems[0]?.detail).toContain('referenceSession');
+      const referenced = await checkScopeCatalog(replica, scope, { referenceSession: primary });
+      expect([referenced.problems, referenced.sessionUnusable]).toEqual([[], false]);
+    } finally {
+      replica.release();
+      primary.release();
+    }
   });
 
   it('withScope on the replica reads only its own scope, a write is a server refusal', async () => {

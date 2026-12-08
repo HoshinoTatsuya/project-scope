@@ -1,10 +1,10 @@
-import type { PoolClient } from 'pg';
-
 import { isolationPolicySql } from '../policy/isolation-policy-sql';
 import { maintenancePolicySql } from '../policy/maintenance-policy-sql';
 import { quoteIdentifier } from '../scope/quote-identifier';
 import type { CanonicalPolicy } from '../types/canonical-policy.type';
 import type { ProjectScope } from '../types/project-scope.type';
+import type { ScopeCatalogSession } from '../types/scope-catalog-session.type';
+import { factRows } from './fact-rows';
 
 /**
  * The reference of the policy expressions comes from the server ITSELF: the same policies are created on
@@ -21,7 +21,7 @@ import type { ProjectScope } from '../types/project-scope.type';
  * which the rollback failed is marked `broken`: it is not returned to the pool.
  */
 export async function canonicalPolicy(
-  client: PoolClient,
+  session: ScopeCatalogSession,
   scope: ProjectScope,
 ): Promise<{
   readonly canonical: CanonicalPolicy | undefined;
@@ -33,15 +33,19 @@ export async function canonicalPolicy(
   let failure: unknown;
   let broken: Error | undefined;
   try {
-    await client.query('BEGIN READ WRITE');
-    await client.query(
+    await session.query('BEGIN READ WRITE', []);
+    await session.query(
       `CREATE TEMP TABLE ${probe} (${quoteIdentifier(scope.column)} ${scope.columnType}) ON COMMIT DROP`,
+      [],
     );
-    await client.query(isolationPolicySql(scope, probe));
-    await client.query(maintenancePolicySql(scope, probe, 'PUBLIC'));
-    const { rows } = await client.query<{ name: string; qual: string | null; with_check: string | null }>(
+    await session.query(isolationPolicySql(scope, probe), []);
+    await session.query(maintenancePolicySql(scope, probe, 'PUBLIC'), []);
+    const rows = await factRows<{ name: string; qual: string | null; with_check: string | null }>(
+      session,
       `SELECT polname::text AS name, pg_get_expr(polqual, polrelid) AS qual, pg_get_expr(polwithcheck, polrelid) AS with_check
          FROM pg_policy WHERE polrelid = 'pg_temp.project_scope_ready_probe'::regclass`,
+      [],
+      'q.name',
     );
     const own = rows.find((row) => row.name === scope.policyName);
     const maintenance = rows.find((row) => row.name === scope.maintenancePolicyName);
@@ -65,7 +69,7 @@ export async function canonicalPolicy(
   } catch (error) {
     failure = error;
   } finally {
-    await client.query('ROLLBACK').catch((error: unknown) => {
+    await session.query('ROLLBACK', []).catch((error: unknown) => {
       broken = error instanceof Error ? error : new Error(String(error));
     });
   }

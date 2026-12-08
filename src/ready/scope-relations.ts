@@ -1,9 +1,10 @@
-import type { PoolClient } from 'pg';
-
 import { splitTableName } from '../scope/split-table-name';
 import type { ProjectScope } from '../types/project-scope.type';
 import type { RelationFacts } from '../types/relation-facts.type';
+import type { ScopeCatalogSession } from '../types/scope-catalog-session.type';
+import { factRows } from './fact-rows';
 import { reachableRolesSql } from './reachable-roles-sql';
+import { textArrayLiteral } from './text-array-literal';
 
 /**
  * One pass over the catalog: ALL relations that concern the scope, not
@@ -31,9 +32,13 @@ import { reachableRolesSql } from './reachable-roles-sql';
  * README). "Inaccessible" means proven: none of these roles has any
  * privilege on rows.
  */
-export async function scopeRelations(client: PoolClient, scope: ProjectScope): Promise<RelationFacts[]> {
+export async function scopeRelations(
+  session: ScopeCatalogSession,
+  scope: ProjectScope,
+): Promise<RelationFacts[]> {
   const parts = scope.tables.map(splitTableName);
-  const { rows } = await client.query<RelationFacts>(
+  return factRows<RelationFacts>(
+    session,
     `WITH RECURSIVE
      listed AS (
        SELECT c.oid, l.label
@@ -93,9 +98,13 @@ export async function scopeRelations(client: PoolClient, scope: ProjectScope): P
         AND (c.relkind IN ('r', 'p', 'm', 'v', 'f') OR c.oid IN (SELECT oid FROM listed))
         AND c.relpersistence <> 't'
         AND n.nspname NOT IN ('pg_catalog', 'information_schema')
-        AND n.nspname NOT LIKE 'pg\\_toast%'
-      ORDER BY display`,
-    [scope.column, parts.map((part) => part.schema), parts.map((part) => part.name), [...scope.tables]],
+        AND n.nspname NOT LIKE 'pg\\_toast%'`,
+    [
+      scope.column,
+      textArrayLiteral(parts.map((part) => part.schema)),
+      textArrayLiteral(parts.map((part) => part.name)),
+      textArrayLiteral(scope.tables),
+    ],
+    'q.display',
   );
-  return rows;
 }

@@ -13,6 +13,14 @@ import {
   withCrossScope,
   withScope,
 } from '@hoshinotatsuya/project-scope';
+import {
+  checkScopeCatalog,
+  EXIT_CODE,
+  readScopeConfig,
+  type ScopeCatalogSession,
+  type ScopeCheckReport,
+  scopeConfig,
+} from '@hoshinotatsuya/project-scope/check';
 import { scopePgPolicies } from '@hoshinotatsuya/project-scope/drizzle';
 import { evaluateScopeCoverage, readMigrationFiles, schemaScopeViolations } from '@hoshinotatsuya/project-scope/gate';
 import { scopeCoverageGate } from '@hoshinotatsuya/project-scope/gate/jest';
@@ -51,6 +59,8 @@ export type Checks = [
   Expect<Equal<IsAny<Policy>, false>>,
   Expect<Equal<Policy, PgPolicy>>,
   Expect<Equal<IsAny<WorkTransaction>, false>>,
+  Expect<Equal<IsAny<typeof checkScopeCatalog>, false>>,
+  Expect<Equal<IsAny<ScopeCheckReport>, false>>,
   // The work gets the transaction type of the consumer's OWN drizzle database, on either line.
   Expect<Equal<WorkTransaction, DatabaseTransaction>>,
 ];
@@ -66,5 +76,19 @@ export const run = async (pool: Pool): Promise<unknown[]> => {
   await withScope(db, scope, 42, async () => 1);
   const report = evaluateScopeCoverage({ scope, schema: { items }, migrations: [] });
   const schema = schemaScopeViolations(scope, { items });
-  return [mine, all, report.violations, schema.violations, readMigrationFiles, scopePolicySql(scope), SCOPE_PROBLEM];
+  // A pool client of node-postgres is a check session as it is, without an adapter.
+  const client = await pool.connect();
+  const session: ScopeCatalogSession = client;
+  const checked = await checkScopeCatalog(session, readScopeConfig(JSON.stringify(scopeConfig(scope))));
+  client.release();
+  return [
+    mine,
+    all,
+    report.violations,
+    schema.violations,
+    readMigrationFiles,
+    scopePolicySql(scope),
+    SCOPE_PROBLEM,
+    checked.problems.length === 0 ? EXIT_CODE.ok : EXIT_CODE.findings,
+  ];
 };

@@ -23,7 +23,8 @@ const DRIZZLE_1_FILES = '/drizzle-orm@1\\.[^/]*/node_modules/drizzle-orm/';
 module.exports = {
   ...base,
   roots: [...base.roots, '<rootDir>/test-deps/drizzle-1/specs'],
-  testPathIgnorePatterns: [...base.testPathIgnorePatterns, '\\.drizzle-045\\.'],
+  // The CLI spec runs the built bin, which loads no drizzle-orm: a second run would prove nothing new.
+  testPathIgnorePatterns: [...base.testPathIgnorePatterns, '\\.drizzle-045\\.', '\\.cli\\.db\\.spec\\.ts$'],
   moduleNameMapper: {
     ...base.moduleNameMapper,
     '^drizzle-orm$': `${DRIZZLE_1}/index.js`,

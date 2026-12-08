@@ -1,0 +1,48 @@
+# Check row-level security as the APPLICATION role and show the findings in GitHub code scanning.
+# Copy into .github/workflows/. Any migration tool works: the check reads the database, not your code.
+name: rls-check
+on: [pull_request]
+permissions:
+  contents: read
+  security-events: write # upload-sarif
+jobs:
+  rls:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ci-only
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Apply migrations (they create the application role "app" and its grants)
+        run: npx --yes prisma migrate deploy # or drizzle-kit migrate, pg-migrate, flyway migrate, ...
+        env:
+          DATABASE_URL: postgres://postgres:ci-only@localhost:5432/postgres
+      - name: Check isolation as the application role
+        run: >-
+          npx --yes @hoshinotatsuya/project-scope@0.6.0 check
+          --config scope.json
+          --json-file project-scope.json
+          --sarif-file project-scope.sarif
+        env:
+          # A URL without the password, the password in PGPASSWORD: a URL printed by any tool leaks nothing.
+          # A throwaway CI database may use a literal; a real one takes it from secrets.
+          DATABASE_URL: postgres://app@localhost:5432/postgres
+          PGPASSWORD: app-ci-only
+      - uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: project-scope.sarif
+          category: project-scope
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: project-scope-report
+          path: project-scope.json

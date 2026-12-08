@@ -1,6 +1,7 @@
-import type { PoolClient } from 'pg';
 import type { OwnerRightsFacts } from '../types/owner-rights-facts.type';
 import type { ProjectScope } from '../types/project-scope.type';
+import type { ScopeCatalogSession } from '../types/scope-catalog-session.type';
+import { factRows } from './fact-rows';
 import { reachableRolesSql } from './reachable-roles-sql';
 
 /**
@@ -19,8 +20,12 @@ import { reachableRolesSql } from './reachable-roles-sql';
  * Extension functions with owner rights (`dblink_connect_u`) do not have EXECUTE for
  * PUBLIC and do not get here until they are granted.
  */
-export async function ownerRightsFacts(client: PoolClient, scope: ProjectScope): Promise<OwnerRightsFacts[]> {
-  const { rows } = await client.query<OwnerRightsFacts>(
+export async function ownerRightsFacts(
+  session: ScopeCatalogSession,
+  scope: ProjectScope,
+): Promise<OwnerRightsFacts[]> {
+  return factRows<OwnerRightsFacts>(
+    session,
     `WITH reachable AS (${reachableRolesSql()}),
      modifiable AS (
        SELECT c.oid FROM pg_class c
@@ -66,9 +71,8 @@ export async function ownerRightsFacts(client: PoolClient, scope: ProjectScope):
      SELECT 'mapping', m.srvname::text, CASE WHEN m.umuser = 0 THEN 'PUBLIC' ELSE m.usename::text END,
             ARRAY[]::text[], false, false, false
        FROM pg_user_mappings m
-      WHERE m.umuser = 0 OR m.umuser IN (SELECT oid FROM reachable)
-      ORDER BY 1, 2, 3`,
+      WHERE m.umuser = 0 OR m.umuser IN (SELECT oid FROM reachable)`,
     [scope.maintenanceRole, scope.setting, scope.reasonSetting],
+    'q.kind, q.name, q.owner',
   );
-  return rows;
 }

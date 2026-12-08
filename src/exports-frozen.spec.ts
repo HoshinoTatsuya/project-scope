@@ -1,3 +1,4 @@
+import * as checkEntry from './check';
 import { deepFreeze } from './deep-freeze';
 import * as drizzleEntry from './drizzle';
 import * as gate from './gate';
@@ -11,6 +12,7 @@ import * as entry0 from './index';
  */
 const ENTRIES: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
   ['.', entry0 as Record<string, unknown>],
+  ['./check', checkEntry as Record<string, unknown>],
   ['./drizzle', drizzleEntry as Record<string, unknown>],
   ['./gate', gate as Record<string, unknown>],
   ['./gate/jest', gateJest as Record<string, unknown>],

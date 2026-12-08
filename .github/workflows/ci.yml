@@ -96,6 +96,17 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run test:consumers
 
+  cli-kit:
+    # src/cli-kit is copied verbatim between the packages that ship a command-line tool (the exit codes, the
+    # connection from the environment, the secret scrubber). The job clones the other repository and fails if it
+    # cannot: a comparison that silently did not happen would read as "identical".
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - run: git clone --depth 1 https://github.com/HoshinoTatsuya/pg-migrate.git "${RUNNER_TEMP}/pg-migrate"
+      - run: scripts/check-cli-kit-copy.sh "${RUNNER_TEMP}/pg-migrate"
+
   repro:
     # repro/: one script per RLS pitfall, BEFORE (row-level security set up by hand) next to AFTER
     # (this package) on a throwaway PostgreSQL and PgBouncer. A script exits non-zero when its AFTER

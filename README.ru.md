@@ -37,6 +37,15 @@ export const listInvoices = (pool: Pool, tenantId: string) =>
 проверка видит, только если его значение уже лежит на соединении, которое ей досталось, а защищает от него
 `withScope`.
 
+Не на drizzle или вообще не на Node? Та же проверка запускается командой против базы, которую построили ваши
+миграции (Prisma, Kysely, Flyway, Django, Go), с отчётами JSON и SARIF для CI ([CLI](#cli-project-scope-check)):
+
+```sh
+# DATABASE_URL — вход роли приложения без пароля; PGPASSWORD — из хранилища секретов
+npx @hoshinotatsuya/project-scope@0.6.0 check --config scope.json --sarif-file project-scope.sarif
+# код 0 — готово, 10 — находки, 11 — не удалось определить, 3 — нет соединения, 2 — неверный вызов
+```
+
 ## Почему не X?
 
 | Вместо project-scope | Что у него лучше | Что остаётся на вас |
@@ -119,6 +128,9 @@ export const listInvoices = (pool: Pool, tenantId: string) =>
   ([«Как подключить»](#как-подключить)).
 - Проверяет каталог на старте и отказывает со всеми найденными проблемами, а не «готово», если определить не
   удалось ([«Как подключить»](#как-подключить)).
+- Выполняет ту же проверку без drizzle и без вашего кода: на одной сессии любого драйвера (`checkScopeCatalog`,
+  вход `/check`, без зависимостей от пакетов) и командой `project-scope check` с отчётами JSON и SARIF для CI
+  ([CLI](#cli-project-scope-check)).
 - Проверяет схему drizzle и каждую миграцию в CI: каждая таблица с колонкой области есть в списке и защищена с той
   миграции, которая её создала ([«Как подключить»](#как-подключить)).
 - Читает папки миграций drizzle-kit, Flyway, golang-migrate и dbmate в том порядке, в каком их применяют сами
@@ -129,7 +141,7 @@ export const listInvoices = (pool: Pool, tenantId: string) =>
 ## Содержание
 
 - [Обзор](#обзор) · [Установка](#установка) · [Чего это НЕ делает](#чего-это-не-делает)
-- [Как подключить](#как-подключить) · [Цена](#цена) · [Перевод существующих таблиц](#перевод-существующих-таблиц)
+- [Как подключить](#как-подключить) · [CLI](#cli-project-scope-check) · [Цена](#цена) · [Перевод существующих таблиц](#перевод-существующих-таблиц)
 - [Требования: drizzle-orm 0.45 и 1.0](#требования-drizzle-orm-045-и-10) · [Проверка](#проверка)
 
 ## Обзор
@@ -142,6 +154,7 @@ export const listInvoices = (pool: Pool, tenantId: string) =>
 | Контекст области только на транзакцию (`SET LOCAL`), вложенная другая область — отказ, смена контекста внутри работы — отказ и откат | `withScope(db, scope, id, work)` поверх `transactionKeepingFailure` из `@hoshinotatsuya/pg-runtime` |
 | Сквозной доступ для обслуживающих задач — только отдельной ролью и с причиной | `withCrossScope(db, scope, { reason }, work)` |
 | Проверка на старте — один проход по каталогу: всё, что касается данных области, а не только таблицы списка | `assertScopeReady(pool, scope, options?)` |
+| Та же проверка на сессии любого драйвера и командой для CI (JSON, SARIF) | `checkScopeCatalog(session, scope)` (вход `/check`); `npx @hoshinotatsuya/project-scope check` |
 | Гейт покрытия схемы и миграций — функции, без раннера тестов | `evaluateScopeCoverage`, `schemaScopeViolations`, `migrationScopeViolations` (вход `/gate`) |
 | Тот же гейт как спека jest | `scopeCoverageGate({ scope, schema, migrations })` (вход `/gate/jest`) |
 
@@ -154,6 +167,13 @@ pnpm add -D @types/pg   # необязательно, для TypeScript
 ```
 
 Peer-зависимости: `@hoshinotatsuya/pg-runtime` `^0.7.1 || ^0.8.0 || ^0.9.0 || ^0.10.0 || ^0.11.0 || ^0.12.0 || ^0.13.0` (одна копия на процесс: вложенность транзакций распознаётся через неё; с drizzle-orm 1.0 — 0.10.0 и новее), `drizzle-orm` `>=0.45.2 <0.46 || >=1.0.0-rc.6 <2` ([обе линии](#требования-drizzle-orm-045-и-10)), `pg` `^8.18.0`, `@jest/globals` `>=29` (необязательна, только для входа `/gate/jest`), `@types/pg` `>=8.15.0` (необязательна). Node.js ≥ 24, PostgreSQL 15–19.
+
+С 0.6.0 `drizzle-orm` и `@hoshinotatsuya/pg-runtime` — необязательные peer-зависимости: они нужны корневому входу,
+`/drizzle` и `/gate`, а `/check` и CLI их не загружают. Цена: менеджер пакетов больше не предупреждает, если
+проект на drizzle забыл pg-runtime, — импорт корневого входа без неё падает при загрузке и называет её. Только
+проверка (проект на Prisma, Kysely или не на Node): `npx @hoshinotatsuya/project-scope@0.6.0 check …` не требует
+установки, для API в процессе хватает `pnpm add @hoshinotatsuya/project-scope pg`. Входы: корневой, `/check`,
+`/drizzle`, `/gate`, `/gate/jest`, `/schema/report.v1.json` (JSON Schema отчёта CLI) и команда `project-scope`.
 
 Все примеры кода, помеченные как примеры, — файлы каталога [`examples/`](examples): `pnpm typecheck` проверяет их против исходников пакета и сверяет, что README цитирует их дословно. Пример ниже прогнан на Postgres 17 под ролью приложения без суперправ, владеющей таблицами: `assertScopeReady` проходит, `listDocuments` отдаёт строки только своего проекта, запрос БЕЗ `WHERE` внутри `withScope` — тоже только их, без контекста — ноль строк, `withCrossScope` под ролью приложения — `CrossScopeRefusedError`.
 
@@ -171,8 +191,8 @@ Peer-зависимости: `@hoshinotatsuya/pg-runtime` `^0.7.1 || ^0.8.0 || ^
   область и политика по `current_user`.
 - **Проверка на момент запуска.** `assertScopeReady` судит каталог в ту минуту, когда выполняется. Миграцию,
   накатанную при работающем приложении (обычное представление, `NO FORCE`, `GRANT TRUNCATE`), она не увидит до
-  следующего запуска: вызывайте её после каждой миграции (шаг после миграций или проверка готовности следующего
-  деплоя), а не только при старте процесса.
+  следующего запуска: вызывайте её после каждой миграции (шаг после миграций, например `project-scope check` в
+  конвейере деплоя, или проверка готовности следующего деплоя), а не только при старте процесса.
 - **Не скрывает существование чужих строк через уникальность.** Уникальный ключ без колонки области (`id serial PRIMARY KEY`) отвечает области A, есть ли строка с таким ключом у области B: `INSERT` с чужим `id` — `23505`, `ON CONFLICT DO NOTHING` — `rowCount 0`. Изменить чужую строку через `ON CONFLICT DO UPDATE` нельзя (`42501`). Где существование — тайна, ключи — непредсказуемые (uuid) или с колонкой области. Внешние ключи между таблицами области — только парой колонок области (см. ниже), иначе они тот же оракул (`23503`) и каскады мимо RLS: это `assertScopeReady` и гейт ловят.
 - **Код с правами владельца судится по владельцу, а не по телу.** `assertScopeReady` отказывает (`security-definer`), если сессия дотягивается до функции или процедуры `SECURITY DEFINER` — EXECUTE, триггер на таблице, которую она меняет (EXECUTE для триггера проверяется при `CREATE TRIGGER`, а не при срабатывании), событийный триггер — и её владелец обходит политики области: суперпользователь, BYPASSRLS, член такой роли, роль сквозного доступа или член её. Функция, владелец которой проходит те же политики (сама роль приложения, роль без обхода RLS), не судится: её тело видит ту же область, что и вызывающий. Но тело такой функции исполняется ПРАВАМИ владельца — если у владельца есть доступ, которого нет у сессии (таблица вне списка, материализованное представление), функция его отдаёт; это проверка не видит. Тела функций каталог не читает; гейт миграций читает текст (см. «Гейт покрытия»). Атрибуты владельца, которые для РОЛИ СЕССИИ — эскалация (`REPLICATION`, `CREATEROLE` ниже 16, встроенные роли файлов и программ сервера), для функции `SECURITY DEFINER` отказом не считаются: запросы её тела проходят политики области так же (проверено на сервере — `owner-rights.db.spec.ts`), а воспользоваться атрибутом может только тело, написанное для этого (`pg_read_file`, слот логического декодирования, `GRANT`), — такое тело гейт миграций видит по тексту, а каталог — нет.
 - **Не покрывает обходы RLS самим Postgres вне каталога:** логическую репликацию и `pg_dump` под суперпользователем.
@@ -385,6 +405,59 @@ await assertScopeReady(replicaPool, projectScope, { canonicalFrom: primaryPool, 
 
 Эталон выражений политик берётся у самого сервера: те же политики создаются на временной таблице в откатываемой транзакции `READ WRITE` и печатаются `pg_get_expr` — роли нужно право `TEMP` на базу (по умолчанию оно у PUBLIC). Пул с `default_transaction_read_only = on` проверку проходит; реплика в восстановлении не пишет вовсе — для неё эталон строится на основном: `canonicalFrom`. `canonicalFrom` — тот же пул — то же соединение (пул из одного соединения не ждёт сам себя). Потолок всей проверки — `timeoutMs` (по умолчанию 30 000, не больше 2^31−1: таймер Node дольше срабатывает сразу): занятый пул или блокировка каталога дают `undetermined`, соединение проверки уничтожается, а не возвращается в пул посреди запроса.
 
+**Проверка без drizzle: `checkScopeCatalog(session, scope, { timeoutMs?, referenceSession?, signal? })`** (вход
+`@hoshinotatsuya/project-scope/check`, не загружает ни одного пакета). Та же проверка, что `assertScopeReady`
+(реализация одна; `assertScopeReady` — её вход через пул, и спека сверяет, что оба отвечают одним и тем же списком
+на одних и тех же базах), на **одной сессии любого драйвера** — объекте с `query(text, values) → Promise<{ rows }>`.
+Находки возвращаются (`problems`, `checkedAs`, `serverVersionNum`, `sessionUnusable`), а не бросаются; бросает она
+только на неверных аргументах.
+
+<!-- example: examples/check-any-driver.ts -->
+```ts
+import { readFileSync } from 'node:fs';
+import { checkScopeCatalog, EXIT_CODE, readScopeConfig } from '@hoshinotatsuya/project-scope/check';
+import { Client } from 'pg';
+
+// The check from your own code, whatever ORM writes the queries: ONE connection as the application role, in
+// autocommit. A node-postgres Client fits as is; another driver needs query(text, values) → { rows }.
+export const checkIsolation = async (url: string): Promise<number> => {
+  const scope = readScopeConfig(readFileSync('scope.json', 'utf8'));
+  const client = new Client({ connectionString: url });
+  await client.connect();
+  try {
+    const report = await checkScopeCatalog(client, scope, { timeoutMs: 30_000 });
+    for (const problem of report.problems) {
+      console.error(`[${problem.code}] ${problem.table ?? '(session)'}: ${problem.detail}`);
+    }
+    if (report.problems.length === 0) {
+      return EXIT_CODE.ok;
+    }
+    const onlyUndetermined = report.problems.every((problem) => problem.code === 'undetermined');
+    return onlyUndetermined ? EXIT_CODE.undetermined : EXIT_CODE.findings;
+  } finally {
+    await client.end();
+  }
+};
+```
+
+- **Сессия** — один бэкенд, без открытой транзакции, под ролью приложения. Проверка не верит, а сверяет: pid
+  бэкенда в начале и в конце и `now()` в двух операторах подряд (совпадает только внутри одной транзакции). Пул,
+  раскидывающий вызовы по разным соединениям, и сессия внутри транзакции вызывающего — `undetermined`; во втором
+  случае проверка больше ничего не отправляет и транзакцию вызывающего не откатывает.
+- **Независимость от драйвера**: значения — только текст или null (массивы — текстовым литералом с приведением в
+  SQL), каждый запрос фактов возвращает одну текстовую колонку JSON. Спека прогоняет проверку клиентом
+  node-postgres, у которого разбор типов возвращает сырой текст для КАЖДОГО типа, и получает тот же ответ.
+- **Адаптеры** (по строке; проверен только node-postgres): postgres.js
+  `const s = await sql.reserve(); const session = { query: (t, v) => s.unsafe(t, [...v]).then((rows) => ({ rows })) }`
+  (потом `s.release()`); Kysely `db.connection().execute((c) => checkScopeCatalog({ query: (t, v) =>
+  c.executeQuery(CompiledQuery.raw(t, [...v])) }, scope))`. У Prisma нет API, закрепляющего одно соединение вне
+  её транзакции: для неё — CLI.
+- `timeoutMs` (по умолчанию 30 000) и `signal` останавливают проверку: следующий запрос не уходит, ответ —
+  `undetermined` и `sessionUnusable: true` (сессию закрыть: на ней ещё может идти запрос). `referenceSession` —
+  сессия на основном сервере для горячей реплики. `readScopeConfig(text)` читает `scope.json` (отказ —
+  `ScopeConfigError`), `scopeConfig(scope)` пишет его; `SCOPE_PROBLEM_TEXT` — строка на каждый код находки;
+  `EXIT_CODE` — таблица кодов CLI.
+
 **Сквозной доступ** — для очистки, миграций данных, отчётов по всем проектам:
 
 ```sql
@@ -439,6 +512,195 @@ scopeCoverageGate({
 - Тело `BEGIN ATOMIC … END` функции и процедуры — часть своего оператора (как у psql и сервера): `SECURITY DEFINER` с таблицей области во втором операторе тела — нарушение. Незакрытое тело — «SQL not parsed». Секция при `RENAME`/`SET SCHEMA` (своём или родителя) остаётся секцией; `DETACH PARTITION` делает её самостоятельной таблицей (с колонкой области — в список или `notScoped`); `DROP TABLE` секционированной таблицы уносит секции. Журнал drizzle с BOM или не JSON — отказ с причиной (drizzle-orm на таком журнале тоже отказывает).
 
 Предел гейта: тела `DO $$…$$` и динамический SQL не читаются. Таблицу или представление с колонкой области, созданные так, находит `assertScopeReady` проходом по каталогу; функции с правами владельца — он же, по владельцу.
+
+## CLI: `project-scope check`
+
+Проверка на старте как команда для CI, шагов деплоя и заданий Kubernetes — для любого стека, в базе которого есть
+таблицы области: она читает каталог, а не ваш код. Запускайте после миграций, под ролью приложения.
+
+<!-- help: check -->
+```text
+Usage: project-scope check [scope] [options]
+
+Scope (one of):
+  --config FILE              scope.json: {"version":1,"setting","column","columnType","tables",
+                             "maintenanceRole"?}
+  --setting NAME --column NAME --column-type TYPE --table NAME [--table NAME ...]
+                             [--maintenance-role NAME]
+
+Connection (from the environment only, never an argument):
+  --url-env NAME             env var with the URL of the APPLICATION role (default: DATABASE_URL)
+  --pg-env                   use PGHOST, PGPORT, PGUSER, PGPASSWORD, PGDATABASE instead
+  --reference-url-env NAME   a primary of the same database, when checking a hot standby
+  --connect-timeout-ms N     connect deadline with retries (default: 60000)
+
+Check and output:
+  --timeout-ms N             ceiling of the check (default: 30000)
+  --format text|json|sarif   result on stdout (default: text); --json is --format json
+  --json-file PATH           also write the JSON report
+  --sarif-file PATH          also write SARIF 2.1.0
+  --source-root DIR          base of SARIF paths (default: current directory; the repository root in CI)
+  --log-format text|json     diagnostics on stderr (default: text)
+  --debug                    stack traces in errors
+
+Exit codes: 0 ready, 10 not ready, 11 could not determine, 3 cannot connect,
+            8 interrupted, 2 usage, 1 internal error
+```
+
+**Область** — файл `scope.json` (или флаги; не то и другое сразу и не половина флагов):
+
+<!-- example: examples/ci/scope.json -->
+```json
+{
+  "version": 1,
+  "setting": "app.tenant_id",
+  "column": "tenant_id",
+  "columnType": "uuid",
+  "tables": [
+    "invoices",
+    "payments"
+  ],
+  "maintenanceRole": "app_maintenance"
+}
+```
+
+Отказ — код 2: `version` не 1, неизвестный ключ (опечатка `maintenaceRole` иначе молча выключила бы проверку роли
+обслуживания), отсутствующий ключ, пустой `tables`, файл в UTF-16 (PowerShell 5 `Out-File`); метку порядка байтов
+UTF-8 файл может иметь. Таблицы из базы не угадываются: список, выведенный из каталога, согласен с любым каталогом.
+Таблица с колонкой области вне списка — находка (`unlisted-table`). Проект на TypeScript держит одно описание одной
+проверкой в своём наборе: `expect(readScopeConfig(readFileSync('scope.json', 'utf8'))).toEqual(scope)` — или пишет
+файл из `scopeConfig(scope)`. `project-scope policies --config scope.json` печатает SQL миграции той же области
+(`scopePolicySql`) без базы.
+
+**Соединение — только из окружения**: аргумент виден в списке процессов и в логах CI.
+
+- `DATABASE_URL` (или переменная, которую называет `--url-env NAME`), либо `--pg-env` — `PGHOST`, `PGPORT`,
+  `PGUSER`, `PGPASSWORD`, `PGDATABASE`, как их читает node-postgres (`PGHOST` и `PGDATABASE` обязательны: иначе
+  драйвер молча возьмёт localhost и пользователя ОС).
+- Не задана и **пустая** — отказ (код 2): незаданный секрет GitHub раскрывается в пустую строку. Только URL
+  `postgres://` и `postgresql://`, которые разбираются: без схемы node-postgres читает `user:password@host/db` как имя
+  базы, в котором почти весь пароль. Зарезервированный символ пароля — в процентной записи (`encodeURIComponent`).
+- Всё в командной строке, похожее на строку подключения (`://`, `user:password@`, `password=`), — отказ без эха.
+- Рекомендуется URL **без** пароля в обычной переменной и пароль в `PGPASSWORD` из секрета. GitHub маскирует только
+  точную строку секрета; раскодированную или перекодированную запись — нет. Kubernetes: `env` из `secretKeyRef`,
+  не `args`. POSIX-оболочка хранит `VAR=… команда` в истории: `read -rs PGPASSWORD; export PGPASSWORD`. cmd.exe:
+  присваивание целиком в кавычках, `set "DATABASE_URL=postgres://…"` (`&` без кавычек обрывает команду).
+- Пароль не попадает ни в один вывод: весь текст — результат, диагностика, ошибки драйвера, стек `--debug`, файлы
+  отчётов — проходит один фильтр, который убирает весь URL, пароль как записан, раскодированный и перекодированный,
+  значения `password`/`sslpassword` в строке запроса и `PGPASSWORD`. Хост, порт, база и пользователь печатаются
+  (они отвечают на вопрос «какую базу проверили», и сервер сам называет их в ошибках). Очень короткий пароль портит
+  текст там, где совпал.
+- Подключение повторяется до `--connect-timeout-ms` (сервис CI может ещё стартовать) только для временных причин:
+  DNS, закрытый порт, нет ответа, сервер стартует, много соединений. Неверный пароль, отсутствующая база и ошибка
+  TLS — сразу отказ с причиной в `error.reason` (`auth`, `database-missing`, `tls`, `dns`, `refused`,
+  `timeout`). node-postgres 8 читает `sslmode=require` как `verify-full`: сертификат должен проверяться
+  (`sslrootcert`), или `uselibpqcompat=true&sslmode=require` для смысла libpq.
+
+**Проверяется роль входа соединения.** Берите роль, под которой входит приложение. URL суперпользователя или роли
+миграций — не «неверная, но проходящая» настройка: суперпользователь — находка `superuser`, роль с `BYPASSRLS` —
+`bypass-rls`. Опции `--role` (`SET ROLE`) нет намеренно: проверка судит и `session_user` — вход, к которому сессия
+вернётся через `SET ROLE NONE`. Горячая реплика эталон политики не построит (она не пишет): основной сервер той же
+базы — в другой переменной, `--reference-url-env PRIMARY_URL`.
+
+**Коды выхода** (`EXIT_CODE` входа `/check`; одна таблица для команд семейства):
+
+<!-- exit-codes -->
+| Код | `EXIT_CODE` | Значение |
+|---|---|---|
+| 0 | `ok` | готово: находок нет |
+| 10 | `findings` | не готово: есть хотя бы одна находка, кроме `undetermined` |
+| 11 | `undetermined` | не удалось определить (нет права `TEMP`, запрос упал, потолок времени) — отказ, а не «готово» |
+| 3 | `connect` | нет соединения за `--connect-timeout-ms`, или неверный пароль, нет базы, TLS |
+| 8 | `interrupted` | SIGINT или SIGTERM: проверка остановлена, соединение сброшено (второй сигнал — сразу) |
+| 2 | `usage` | неверные флаги, область, окружение, Node ниже 24, путь отчёта недоступен для записи; база не трогалась |
+| 1 | `internal` | ошибка самой команды; это же код Node при падении |
+<!-- /exit-codes -->
+
+1 — не «находки» (как у части линтеров): Node выходит с 1 на непойманном исключении, и гейт, чей код находок
+совпадает с кодом падения, не отличит «нашёл проблемы» от «сломался».
+
+**Вывод.** Результат — в stdout: текст по умолчанию, `--format json` (тот же документ, что `--json-file`) или
+`--format sarif` (как `--sarif-file`). Диагностика — в stderr (`--log-format json` для сборщиков логов). В JSON и
+SARIF документ печатается на любом пути, включая неверный вызов. Файлы отчётов пишутся целиком или никак (временный
+файл и переименование), недоступный для записи путь — код 2 до подключения. Без цвета и без зависимости от
+терминала.
+
+Отчёт JSON — `schemaVersion: 1`, его JSON Schema лежит в пакете (`@hoshinotatsuya/project-scope/schema/report.v1.json`).
+Поля: `outcome` (`ready`, `not-ready`, `undetermined`, `connect-failed`, `usage-error`, `interrupted`,
+`internal-error`), `exitCode`, `connection` (хост, порт, база, пользователь, источник; никогда не URL), `error`
+(`code`, `reason`, `message`, `sqlState`, `detail`, `hint`, `attempts`), `scope`, `config`, `checkedAs`,
+`serverVersionNum`, `problems` (`code`, `table`, `detail`), `summary`. Незнакомые поля потребитель пропускает,
+незнакомый `outcome` считает отказом.
+
+**SARIF 2.1.0** (GitHub code scanning, GitLab через конвертер): каждый код находки — правило, перечислены всегда;
+идентификатор правила — сам код (`rls-not-forced`, …). У находки в каталоге нет строки исходника, поэтому её место —
+строка `scope.json`, которой база не соответствует: запись таблицы в `tables`, строка `"tables"` для отношения вне
+списка, строка `"setting"` для находок роли и сессии, строка `"maintenanceRole"` для кодов роли обслуживания; объект
+базы (`public.payments`, `role:app`) — логическое место. Каждый результат — `kind: "fail"`, `level: "error"`, и
+«не удалось определить» тоже: для других видов SARIF допускает только `level: "none"`, а это читалось бы как
+«чисто». Запуск, который не проверял (неверный вызов, нет соединения), — без результатов и с
+`executionSuccessful: false` и причиной. `partialFingerprints` — хэш кода, таблицы и деталей (без хоста): одна и та же
+находка на стенде и в CI — одно предупреждение. С флагами вместо `--config` у результатов только логическое место;
+принимает ли такие GitHub code scanning, не проверено — для выгрузки берите `--config`.
+
+<!-- example: examples/ci/github-actions-rls-check.yml -->
+```yaml
+# Check row-level security as the APPLICATION role and show the findings in GitHub code scanning.
+# Copy into .github/workflows/. Any migration tool works: the check reads the database, not your code.
+name: rls-check
+on: [pull_request]
+permissions:
+  contents: read
+  security-events: write # upload-sarif
+jobs:
+  rls:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ci-only
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Apply migrations (they create the application role "app" and its grants)
+        run: npx --yes prisma migrate deploy # or drizzle-kit migrate, pg-migrate, flyway migrate, ...
+        env:
+          DATABASE_URL: postgres://postgres:ci-only@localhost:5432/postgres
+      - name: Check isolation as the application role
+        run: >-
+          npx --yes @hoshinotatsuya/project-scope@0.6.0 check
+          --config scope.json
+          --json-file project-scope.json
+          --sarif-file project-scope.sarif
+        env:
+          # A URL without the password, the password in PGPASSWORD: a URL printed by any tool leaks nothing.
+          # A throwaway CI database may use a literal; a real one takes it from secrets.
+          DATABASE_URL: postgres://app@localhost:5432/postgres
+          PGPASSWORD: app-ci-only
+      - uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: project-scope.sarif
+          category: project-scope
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: project-scope-report
+          path: project-scope.json
+```
+
+**Без проекта на Node** (Python, Go, Prisma на другом рантайме): `npx --yes @hoshinotatsuya/project-scope@0.6.0`
+нужен только Node 24 (`actions/setup-node`); ставятся пакет и `pg`, ничего от drizzle (матрица потребителей
+запускает команду, рядом с которой стоит только `pg`). В проекте на Node с установленным пакетом:
+`npx --no-install project-scope check …`. Какую версию `pg` выберет npm под `npx`, и Yarn PnP не проверялись.
+Оболочки Windows не проверялись: пути разбирает `path` Node, в выводе нет цвета и концы строк `\n`; Ctrl+C — это
+SIGINT, `taskkill /F` завершает процесс без сигнала.
 
 ## Цена
 
@@ -572,7 +834,8 @@ API пакета на обеих линиях одинаковый.
 - `pnpm test:pgbouncer` — настоящий PgBouncer в transaction mode (`scripts/with-pgbouncer.sh`, одно серверное соединение на всех клиентов): соседи по соединению видят только свою область; `set_config(…, false)` параметром и литералом — отказ pg-runtime до отправки, в обход фильтра (`EXECUTE` в DO) — не доживает до соседа (сброс `resetAppSettings` pg-runtime); временная таблица без `ON COMMIT DROP` — отказ до отправки, в обход фильтра — `SessionStateLeakError` после COMMIT, и соседу она видна (поэтому под пулером только `ON COMMIT DROP`).
 - `pnpm test:replica` — основной сервер и горячая реплика (`scripts/with-replica.sh`, потоковая репликация): на реплике эталон не построить — `undetermined`, с `canonicalFrom` основного — готово; `withScope` на реплике читает только свою область.
 - Замёрзшая сеть (`FaultProxy` из `@hoshinotatsuya/fault-kit`) и блокировка каталога — потолок `timeoutMs`; внешняя таблица `postgres_fdw` — RLS не поддерживает, проверка это называет.
-- `pnpm test:consumers` — собранный пакет в проектах commonjs, node16, nodenext, bundler+ESM, nodenext+ESM: tsc, рантайм входов (`/gate` — вне jest), ts-jest (`/gate/jest`); с pg-runtime 0.11.0, 0.10.0 и 0.9.1.
+- `pnpm test:consumers` — собранный пакет в проектах commonjs, node16, nodenext, bundler+ESM, nodenext+ESM: tsc, рантайм входов (`/gate` — вне jest), ts-jest (`/gate/jest`); с pg-runtime 0.11.0, 0.10.0 и 0.9.1; и проекты, где рядом стоит только `pg`: `/check` и команда `project-scope` запускаются, корневой вход без pg-runtime падает и называет её.
+- `pnpm test` сначала собирает пакет: спека CLI запускает СОБРАННУЮ команду дочерним процессом против настоящего Postgres и в каждом запуске ищет пароль (со спецсимволами URL) в stdout, stderr и файлах отчётов.
 - Замеры раздела [Цена](#цена): `pnpm build && scripts/with-postgres.sh node bench/withscope-cost.cjs`, `pnpm build && scripts/with-postgres.sh node bench/policy-cost.cjs`, `pnpm build && scripts/with-postgres.sh node bench/session-probe-parts.cjs` и `pnpm build && PG_POOLER_POOL_SIZE=8 scripts/with-pgbouncer.sh node bench/withscope-pooler-throughput.cjs`; числа раздела сняты на 15.20 — допишите перед любой из команд `PG_TEST_IMAGE=postgres:15.20-alpine`.
 
 Мутации (каждая — снятая правка, прогон своих спек):

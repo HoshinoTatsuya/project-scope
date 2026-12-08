@@ -1,7 +1,8 @@
-import type { PoolClient } from 'pg';
-
+import type { ScopeCatalogSession } from '../types/scope-catalog-session.type';
 import type { SharedCascadeFacts } from '../types/shared-cascade-facts.type';
+import { factRows } from './fact-rows';
 import { reachableRolesSql } from './reachable-roles-sql';
+import { textArrayLiteral } from './text-array-literal';
 
 /**
  * Foreign keys from the relations `oids` to SHARED tables (outside `oids`) with a cascade
@@ -10,10 +11,11 @@ import { reachableRolesSql } from './reachable-roles-sql';
  * such a deletion changes the rows of all scopes, and the cascade goes past RLS.
  */
 export async function sharedCascadeFacts(
-  client: PoolClient,
+  session: ScopeCatalogSession,
   oids: readonly string[],
 ): Promise<SharedCascadeFacts[]> {
-  const { rows } = await client.query<SharedCascadeFacts>(
+  const rows = await factRows<SharedCascadeFacts>(
+    session,
     `WITH reachable AS (${reachableRolesSql()})
      SELECT con.conname::text AS name, con.conrelid::regclass::text AS child, con.confrelid::regclass::text AS parent,
             ARRAY(SELECT a FROM unnest(ARRAY[
@@ -26,9 +28,9 @@ export async function sharedCascadeFacts(
                          THEN 'ON UPDATE' END]) AS a WHERE a IS NOT NULL) AS actions
        FROM pg_constraint con
       WHERE con.contype = 'f' AND con.conparentid = 0
-        AND con.conrelid = ANY($1::oid[]) AND NOT (con.confrelid = ANY($1::oid[]))
-      ORDER BY child, name`,
-    [[...oids]],
+        AND con.conrelid = ANY($1::oid[]) AND NOT (con.confrelid = ANY($1::oid[]))`,
+    [textArrayLiteral(oids)],
+    'q.child, q.name',
   );
   return rows.filter((row) => row.actions.length > 0);
 }

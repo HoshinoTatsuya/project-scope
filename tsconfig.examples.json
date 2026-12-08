@@ -6,6 +6,7 @@
     "types": ["node", "jest"],
     "paths": {
       "@hoshinotatsuya/project-scope": ["./src/index.ts"],
+      "@hoshinotatsuya/project-scope/check": ["./src/check.ts"],
       "@hoshinotatsuya/project-scope/drizzle": ["./src/drizzle.ts"],
       "@hoshinotatsuya/project-scope/gate": ["./src/gate.ts"],
       "@hoshinotatsuya/project-scope/gate/jest": ["./src/gate-jest.ts"]

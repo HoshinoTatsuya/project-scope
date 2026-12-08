@@ -1,7 +1,6 @@
-import type { PoolClient } from 'pg';
-
 import { SCOPE_PROBLEM } from '../constants/scope-problem.constant';
 import type { ProjectScope } from '../types/project-scope.type';
+import type { ScopeCatalogSession } from '../types/scope-catalog-session.type';
 import type { ScopeProblem } from '../types/scope-problem.type';
 import { ownerRightsFacts } from './owner-rights-facts';
 
@@ -10,9 +9,12 @@ import { ownerRightsFacts } from './owner-rights-facts';
  * rights, the scope parameter in a function definition, LEAKPROOF, user mappings
  * of foreign servers (`ownerRightsFacts`).
  */
-export async function ownerRightsProblems(client: PoolClient, scope: ProjectScope): Promise<ScopeProblem[]> {
+export async function ownerRightsProblems(
+  session: ScopeCatalogSession,
+  scope: ProjectScope,
+): Promise<ScopeProblem[]> {
   const problems: ScopeProblem[] = [];
-  for (const facts of await ownerRightsFacts(client, scope)) {
+  for (const facts of await ownerRightsFacts(session, scope)) {
     const add = (code: ScopeProblem['code'], detail: string): void => {
       problems.push({ code, table: null, detail });
     };

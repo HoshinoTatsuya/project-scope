@@ -1,7 +1,7 @@
 {
   "name": "@hoshinotatsuya/project-scope",
-  "version": "0.5.1",
-  "description": "Data isolation by scope (project, tenant, organization) on PostgreSQL row-level security as a second line of defence behind WHERE: migration policies that fail closed without a context, transaction-only context, a startup readiness check of the catalog and a coverage gate for schema and migrations.",
+  "version": "0.6.0",
+  "description": "Data isolation by scope (project, tenant, organization) on PostgreSQL row-level security as a second line of defence behind WHERE: migration policies that fail closed without a context, transaction-only context, a readiness check of the catalog over any driver or as a CLI with JSON and SARIF output, and a coverage gate for schema and migrations.",
   "keywords": [
     "postgres",
     "postgresql",
@@ -11,7 +11,11 @@
     "tenant-isolation",
     "drizzle",
     "migrations",
-    "security"
+    "security",
+    "cli",
+    "sarif",
+    "prisma",
+    "kysely"
   ],
   "license": "MIT",
   "author": "Hoshino_Tatsuya",
@@ -35,6 +39,16 @@
       "require": {
         "types": "./dist/index.d.ts",
         "default": "./dist/index.js"
+      }
+    },
+    "./check": {
+      "import": {
+        "types": "./dist/check.d.mts",
+        "default": "./dist/check.js"
+      },
+      "require": {
+        "types": "./dist/check.d.ts",
+        "default": "./dist/check.js"
       }
     },
     "./gate": {
@@ -67,10 +81,14 @@
         "default": "./dist/drizzle.js"
       }
     },
+    "./schema/report.v1.json": "./schema/project-scope-report.v1.schema.json",
     "./package.json": "./package.json"
   },
   "typesVersions": {
     "*": {
+      "check": [
+        "./dist/check.d.ts"
+      ],
       "gate": [
         "./dist/gate.d.ts"
       ],
@@ -82,8 +100,12 @@
       ]
     }
   },
+  "bin": {
+    "project-scope": "./dist/cli/project-scope.js"
+  },
   "files": [
     "dist",
+    "schema",
     "README.md",
     "README.ru.md",
     "CHANGELOG.md",
@@ -104,7 +126,7 @@
     "build": "rimraf dist && tsc -p tsconfig.build.json && node scripts/emit-esm-types.cjs",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.examples.json && tsc -p tsconfig.drizzle-1.json && node scripts/check-readme-examples.cjs && scripts/check-public-types.sh",
     "lint": "biome check src test-deps/drizzle-1/specs repro",
-    "test": "scripts/with-postgres.sh scripts/test-drizzle-lines.sh",
+    "test": "pnpm run build && scripts/with-postgres.sh scripts/test-drizzle-lines.sh",
     "test:consumers": "scripts/consumer-matrix.sh",
     "prepublishOnly": "pnpm run typecheck && pnpm run test && pnpm run test:replica && pnpm run test:pgbouncer && pnpm run test:consumers && pnpm run build",
     "test:replica": "scripts/with-replica.sh jest-groups --out .jest-replica-report.json -- node_modules/.bin/jest --config jest.replica.config.js && jest-assert-no-skipped .jest-replica-report.json",
@@ -122,10 +144,16 @@
     "pg": "^8.18.0"
   },
   "peerDependenciesMeta": {
+    "@hoshinotatsuya/pg-runtime": {
+      "optional": true
+    },
     "@jest/globals": {
       "optional": true
     },
     "@types/pg": {
+      "optional": true
+    },
+    "drizzle-orm": {
       "optional": true
     }
   },
@@ -139,6 +167,7 @@
     "@types/jest": "30.0.0",
     "@types/node": "24.0.15",
     "@types/pg": "8.23.1",
+    "ajv": "8.20.0",
     "drizzle-orm": "0.45.2",
     "jest": "30.5.2",
     "pg": "8.18.0",

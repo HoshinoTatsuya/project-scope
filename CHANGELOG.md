@@ -4,6 +4,60 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package uses
 [Semantic Versioning](https://semver.org/) (before 1.0 a breaking change bumps the minor version).
 
+## 0.6.0 — 2026-12-08
+
+### Added
+- **The `project-scope` CLI** (`npx @hoshinotatsuya/project-scope check --config scope.json`): the startup check
+  for CI, deploy steps and Kubernetes jobs on any stack (Prisma, Kysely, Python, Go), as the role of the
+  connection. The scope comes from a versioned `scope.json` (unknown keys, another `version`, an empty table list,
+  a UTF-16 file are refused) or from flags, never both. The connection comes from the environment only
+  (`DATABASE_URL`, `--url-env NAME`, `--pg-env`): an unset or empty variable, a URL without the `postgres://`
+  scheme and a connection string on the command line are refused without echoing them. Exit codes: 0 ready,
+  10 findings, 11 could not determine, 3 cannot connect, 8 interrupted, 2 wrong call, 1 internal error. Output:
+  text, `--format json` / `--json-file` (`schemaVersion: 1`, JSON Schema shipped as
+  `@hoshinotatsuya/project-scope/schema/report.v1.json`), `--format sarif` / `--sarif-file` (SARIF 2.1.0: every
+  finding code is a rule; the location is the line of `scope.json` the database fails to satisfy; "could not
+  determine" is an error-level result, not a clean scan). No output carries the password in any form: one scrubber
+  covers stdout, stderr, report files and `--debug` stacks. Connecting is retried only for transient causes; a
+  wrong password, a missing database and TLS errors stop at once with the cause in `error.reason`.
+  `project-scope policies` prints the migration SQL of the scope without a database.
+- **`checkScopeCatalog(session, scope, { timeoutMs?, referenceSession?, signal? })`**, new entry
+  `@hoshinotatsuya/project-scope/check` (it loads no package): the same check over one session of any driver
+  (`query(text, values) → { rows }`; a node-postgres client fits as is). Values are text only and every fact query
+  returns one JSON text column, so the answer does not depend on the driver's type parsing (a spec runs it with raw
+  text parsers for every type). It verifies that it got one session outside a transaction (the backend pid at the
+  start and at the end, `now()` of two statements) and answers `undetermined` otherwise, without touching the
+  caller's transaction. Findings are returned (`problems`, `checkedAs`, `serverVersionNum`, `sessionUnusable`).
+- `readScopeConfig(text)` and `scopeConfig(scope)` (the `scope.json` format, `ScopeConfigError`),
+  `SCOPE_PROBLEM_TEXT` (one line per finding code), `EXIT_CODE`; exported from `/check` and the root entry.
+- Specs that spawn the built bin against PostgreSQL: a fixed schema passes with exit 0; a broken one yields every
+  catalog finding class with its rule id on the line of its table; superuser, `BYPASSRLS`, the maintenance role,
+  no `TEMP` privilege and a 1 ms ceiling; every usage refusal; connect failures (wrong password, missing database,
+  closed port, unresolvable host, a server that never answers, TLS); SIGTERM while connecting and in the middle of
+  the check. Every run is searched for the password (with reserved URL characters) in stdout, stderr and the
+  report files. The reports are validated against the shipped JSON Schema (ajv).
+- The consumer matrix installs the package next to `pg` only (no drizzle-orm, no pg-runtime): `/check` and the bin
+  load, the bin runs from a directory without `package.json`, and the root entry names its missing peer.
+- `examples/ci/github-actions-rls-check.yml`: a pull-request job that checks isolation as the application role and
+  uploads the SARIF to GitHub code scanning; `examples/check-any-driver.ts`.
+
+### Changed
+- `assertScopeReady` keeps its signature and behaviour and is now the pool front door of the same implementation
+  as `checkScopeCatalog` (the full suite, the hot standby and the PgBouncer runs pass unchanged; a spec asserts
+  both answer the same problem list on the fixture databases). It also reports `undetermined` when the pool hands
+  it a connection inside a transaction, instead of judging transaction settings as session ones.
+- `drizzle-orm` and `@hoshinotatsuya/pg-runtime` are optional peers: the root entry, `/drizzle` and `/gate` need
+  them, `/check` and the CLI do not, so `npx` and a Prisma project install only `pg`. Trade-off: a package manager
+  no longer warns when a drizzle project forgets pg-runtime; importing the root entry without it fails at load and
+  names it.
+- `pnpm test` builds the package first (the CLI specs run the built bin and fail when it is missing or older than
+  the sources).
+
+### Migration notes
+- Nothing to change for existing users. To run the check from CI instead of (or next to) the startup call, write
+  `scope.json` from `scopeConfig(scope)` and keep it honest with
+  `expect(readScopeConfig(readFileSync('scope.json', 'utf8'))).toEqual(scope)` in your suite.
+
 ## 0.5.1 — 2026-12-08
 
 ### Changed

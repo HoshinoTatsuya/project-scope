@@ -1,9 +1,8 @@
-import type { PoolClient } from 'pg';
-
 import { SCOPE_PROBLEM } from '../constants/scope-problem.constant';
 import { splitTableName } from '../scope/split-table-name';
 import type { CanonicalPolicy } from '../types/canonical-policy.type';
 import type { ProjectScope } from '../types/project-scope.type';
+import type { ScopeCatalogSession } from '../types/scope-catalog-session.type';
 import type { ScopeProblem } from '../types/scope-problem.type';
 import { foreignKeyFacts } from './foreign-key-facts';
 import { isSecurityInvoker } from './is-security-invoker';
@@ -30,11 +29,11 @@ import { sharedCascadeFacts } from './shared-cascade-facts';
  * its owner is the session role itself: then it passes that role's own policies.
  */
 export async function catalogProblems(
-  client: PoolClient,
+  session: ScopeCatalogSession,
   scope: ProjectScope,
   canonical: CanonicalPolicy | undefined,
 ): Promise<ScopeProblem[]> {
-  const relations = await scopeRelations(client, scope);
+  const relations = await scopeRelations(session, scope);
   const problems: ScopeProblem[] = [];
   for (const table of scope.tables) {
     if (!relations.some((relation) => relation.listed === table)) {
@@ -48,7 +47,7 @@ export async function catalogProblems(
   }
   const guarded = relations.filter((relation) => relation.listed !== null || relation.root !== null);
   const policies = await policyFacts(
-    client,
+    session,
     guarded.map((relation) => relation.oid),
   );
   for (const relation of relations) {
@@ -102,7 +101,7 @@ export async function catalogProblems(
     }
   }
   for (const key of await foreignKeyFacts(
-    client,
+    session,
     scope.column,
     guarded.map((relation) => relation.oid),
   )) {
@@ -117,7 +116,7 @@ export async function catalogProblems(
     }
   }
   for (const key of await sharedCascadeFacts(
-    client,
+    session,
     guarded.map((relation) => relation.oid),
   )) {
     problems.push({
@@ -129,7 +128,7 @@ export async function catalogProblems(
     });
   }
   for (const rule of await ruleFacts(
-    client,
+    session,
     relations.map((relation) => relation.oid),
   )) {
     problems.push({

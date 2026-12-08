@@ -4,6 +4,7 @@ import { Pool, type PoolClient } from 'pg';
 
 import { SCOPE_COLUMN_TYPE } from '../constants/scope-column-type.constant';
 import { scopePolicySql } from '../policy/scope-policy-sql';
+import { checkScopeCatalog } from '../ready/check-scope-catalog';
 import { defineProjectScope } from '../scope/define-project-scope';
 import { createScopeTables } from '../testing/create-scope-tables';
 import { problemsOf } from '../testing/problems-of';
@@ -138,6 +139,16 @@ describePooler(
 
     it('assertScopeReady through the pooler — ready', async () => {
       expect(await problemsOf(pooled(), scope)).toBe('ready');
+    });
+
+    it('checkScopeCatalog through the pooler with one client connection: the same answer as assertScopeReady', async () => {
+      const client = await pooled().connect();
+      try {
+        const report = await checkScopeCatalog(client, scope);
+        expect([report.problems, report.sessionUnusable]).toEqual([[], false]);
+      } finally {
+        client.release();
+      }
     });
 
     it('a temporary table: ON COMMIT DROP does not live until the neighbour; without it — a pg-runtime refusal: by text before sending, bypassing the filter — by the state check', async () => {

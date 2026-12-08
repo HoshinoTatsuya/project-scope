@@ -21,7 +21,7 @@ esac
 mkdir -p "${OUT}"
 "${TSC}" -p "${ROOT}/tsconfig.build.json" --emitDeclarationOnly --declarationMap false --outDir "${OUT}/dist"
 # The emit must not degenerate: without the entry declarations the consumer would fail for the wrong reason.
-for entry in index drizzle gate gate-jest; do
+for entry in index check drizzle gate gate-jest; do
   [[ -f "${OUT}/dist/${entry}.d.ts" ]] || { echo "no ${entry}.d.ts emitted" >&2; exit 1; }
 done
 check_line() {
@@ -42,6 +42,7 @@ check_line() {
     "types": ["node"],
     "paths": {
       "@hoshinotatsuya/project-scope": ["${OUT}/dist/index.d.ts"],
+      "@hoshinotatsuya/project-scope/check": ["${OUT}/dist/check.d.ts"],
       "@hoshinotatsuya/project-scope/drizzle": ["${OUT}/dist/drizzle.d.ts"],
       "@hoshinotatsuya/project-scope/gate": ["${OUT}/dist/gate.d.ts"],
       "@hoshinotatsuya/project-scope/gate/jest": ["${OUT}/dist/gate-jest.d.ts"],

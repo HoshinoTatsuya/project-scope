@@ -1,12 +1,13 @@
-import type { PoolClient } from 'pg';
-
 import { SCOPE_PROBLEM } from '../constants/scope-problem.constant';
 import { SERVER_FILE_FUNCTIONS } from '../constants/server-file-functions.constant';
 import { SERVER_FILE_ROLES } from '../constants/server-file-roles.constant';
 import type { ProjectScope } from '../types/project-scope.type';
 import type { RoleFacts } from '../types/role-facts.type';
+import type { ScopeCatalogSession } from '../types/scope-catalog-session.type';
 import type { ScopeProblem } from '../types/scope-problem.type';
+import { factRows } from './fact-rows';
 import { reachableRolesSql } from './reachable-roles-sql';
+import { textArrayLiteral } from './text-array-literal';
 
 /**
  * The session roles: a superuser and BYPASSRLS do not pass the policies; REPLICATION
@@ -26,8 +27,12 @@ import { reachableRolesSql } from './reachable-roles-sql';
  * a session SET or `ALTER ROLE/DATABASE … SET`, and then a query "without
  * context" sees the scope.
  */
-export async function roleProblems(client: PoolClient, scope: ProjectScope): Promise<ScopeProblem[]> {
-  const { rows } = await client.query<RoleFacts>(
+export async function roleProblems(
+  session: ScopeCatalogSession,
+  scope: ProjectScope,
+): Promise<ScopeProblem[]> {
+  const rows = await factRows<RoleFacts>(
+    session,
     `SELECT r.rolname::text AS role, r.rolname = current_user AS current, r.rolname = session_user AS session,
             r.rolsuper AS superuser, r.rolbypassrls AS bypass, r.rolreplication AS replication,
             (r.rolcreaterole AND current_setting('server_version_num')::int < 160000) AS createrole,
@@ -45,15 +50,15 @@ export async function roleProblems(client: PoolClient, scope: ProjectScope): Pro
                    ORDER BY 1) AS file_functions,
             (SELECT m.oid IN (${reachableRolesSql('(VALUES (r.oid))')}) FROM pg_roles m WHERE m.rolname = $1) AS maintenance,
             current_setting($2, true) AS context, current_setting($5, true) AS reason
-       FROM pg_roles r WHERE r.rolname IN (current_user, session_user)
-      ORDER BY r.rolname = current_user DESC`,
+       FROM pg_roles r WHERE r.rolname IN (current_user, session_user)`,
     [
       scope.maintenanceRole,
       scope.setting,
-      [...SERVER_FILE_ROLES],
-      [...SERVER_FILE_FUNCTIONS],
+      textArrayLiteral(SERVER_FILE_ROLES),
+      textArrayLiteral(SERVER_FILE_FUNCTIONS),
       scope.reasonSetting,
     ],
+    'q."current" DESC',
   );
   if (!rows.some((facts) => facts.current === true) || !rows.some((facts) => facts.session === true)) {
     return [

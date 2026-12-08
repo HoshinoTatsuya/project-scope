@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "setting": "app.tenant_id",
+  "column": "tenant_id",
+  "columnType": "uuid",
+  "tables": [
+    "invoices",
+    "payments"
+  ],
+  "maintenanceRole": "app_maintenance"
+}
