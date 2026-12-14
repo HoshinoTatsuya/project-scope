@@ -27,7 +27,7 @@ jobs:
           DATABASE_URL: postgres://postgres:ci-only@localhost:5432/postgres
       - name: Check isolation as the application role
         run: >-
-          npx --yes @hoshinotatsuya/project-scope@0.6.0 check
+          npx --yes @hoshinotatsuya/project-scope@0.6.1 check
           --config scope.json
           --json-file project-scope.json
           --sarif-file project-scope.sarif
