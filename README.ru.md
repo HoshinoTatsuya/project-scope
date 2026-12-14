@@ -42,7 +42,7 @@ export const listInvoices = (pool: Pool, tenantId: string) =>
 
 ```sh
 # DATABASE_URL — вход роли приложения без пароля; PGPASSWORD — из хранилища секретов
-npx @hoshinotatsuya/project-scope@0.6.0 check --config scope.json --sarif-file project-scope.sarif
+npx @hoshinotatsuya/project-scope@0.6.1 check --config scope.json --sarif-file project-scope.sarif
 # код 0 — готово, 10 — находки, 11 — не удалось определить, 3 — нет соединения, 2 — неверный вызов
 ```
 
@@ -171,7 +171,7 @@ Peer-зависимости: `@hoshinotatsuya/pg-runtime` `^0.7.1 || ^0.8.0 || ^
 С 0.6.0 `drizzle-orm` и `@hoshinotatsuya/pg-runtime` — необязательные peer-зависимости: они нужны корневому входу,
 `/drizzle` и `/gate`, а `/check` и CLI их не загружают. Цена: менеджер пакетов больше не предупреждает, если
 проект на drizzle забыл pg-runtime, — импорт корневого входа без неё падает при загрузке и называет её. Только
-проверка (проект на Prisma, Kysely или не на Node): `npx @hoshinotatsuya/project-scope@0.6.0 check …` не требует
+проверка (проект на Prisma, Kysely или не на Node): `npx @hoshinotatsuya/project-scope@0.6.1 check …` не требует
 установки, для API в процессе хватает `pnpm add @hoshinotatsuya/project-scope pg`. Входы: корневой, `/check`,
 `/drizzle`, `/gate`, `/gate/jest`, `/schema/report.v1.json` (JSON Schema отчёта CLI) и команда `project-scope`.
 
@@ -371,9 +371,19 @@ export const invoices = pgTable(
 
 **Старт приложения:**
 
+<!-- example: examples/startup.ts -->
 ```ts
-await assertScopeReady(pool, projectScope); // pool — тот, под чьей ролью работает приложение (db.$client)
-await assertScopeReady(replicaPool, projectScope, { canonicalFrom: primaryPool, timeoutMs: 10_000 }); // опции — ScopeReadyOptions
+import { assertScopeReady, type ScopeReadyOptions } from '@hoshinotatsuya/project-scope';
+import type { Pool } from 'pg';
+import { projectScope } from './scope';
+
+// `pool` is the pool whose role the application works under (`db.$client`). A replica in recovery cannot
+// build the policy reference itself: build it on the primary of the same database.
+export const startup = async (pool: Pool, replicaPool: Pool, primaryPool: Pool): Promise<void> => {
+  await assertScopeReady(pool, projectScope);
+  const replicaOptions: ScopeReadyOptions = { canonicalFrom: primaryPool, timeoutMs: 10_000 };
+  await assertScopeReady(replicaPool, projectScope, replicaOptions);
+};
 ```
 
 Проверка судит не список, а **каталог**: один проход находит всё, что касается данных области, — таблицы списка, их секции и наследников (все уровни `pg_inherits`), их ПРЕДКОВ по наследованию, любую таблицу или представление с колонкой области в любой схеме (созданные мимо списка, в том числе `DO $$ … EXECUTE`), представления и материализованные представления над всем этим (рекурсивно через `pg_depend`, даже без колонки области), внешние ключи на защищённые таблицы, правила. Роли — обе: `current_user` и `session_user` (вход под одной ролью с `ALTER ROLE вход SET role = приложение`: `SET ROLE NONE` возвращает к роли входа). Отношение вне защиты не судится, только если ДОКАЗАНО, что оно недоступно: ни у одной роли, чьими правами сессия может воспользоваться (от `current_user` и `session_user`: наследование или `SET ROLE` — то есть и при NOINHERIT; с Postgres 16 членство `WITH INHERIT FALSE, SET FALSE` не даёт ни того, ни другого и не считается, а членство с ADMIN OPTION считается — им роль выдаёт себе `SET`), нет ни одного права на строки — чтения или записи — ни на таблицу, ни на её колонки (`GRANT SELECT (колонка)`). REFERENCES и TRIGGER строк не отдают и доступом не считаются (см. «Чего это НЕ делает»). Право TRUNCATE, политики «на роль» и членства в ролях с особыми атрибутами считаются по тем же ролям. Кроме отношений, судятся пути мимо таблиц: функции с правами владельца, параметр области в определении функции, LEAKPROOF вне `pg_catalog`, сопоставления пользователей внешних серверов. Представление без `security_invoker`, владелец которого — сама роль сессии, допустимо: оно проходит её же политики под FORCE.
@@ -690,7 +700,7 @@ jobs:
           DATABASE_URL: postgres://postgres:ci-only@localhost:5432/postgres
       - name: Check isolation as the application role
         run: >-
-          npx --yes @hoshinotatsuya/project-scope@0.6.0 check
+          npx --yes @hoshinotatsuya/project-scope@0.6.1 check
           --config scope.json
           --json-file project-scope.json
           --sarif-file project-scope.sarif
@@ -711,7 +721,7 @@ jobs:
           path: project-scope.json
 ```
 
-**Без проекта на Node** (Python, Go, Prisma на другом рантайме): `npx --yes @hoshinotatsuya/project-scope@0.6.0`
+**Без проекта на Node** (Python, Go, Prisma на другом рантайме): `npx --yes @hoshinotatsuya/project-scope@0.6.1`
 нужен только Node 24 (`actions/setup-node`); ставятся пакет и `pg`, ничего от drizzle (матрица потребителей
 запускает команду, рядом с которой стоит только `pg`; без `pg` команда `check` — код 2 с названием пакета, а
 `policies` работает). В проекте на Node с установленным пакетом:
@@ -923,6 +933,10 @@ API пакета на обеих линиях одинаковый.
 | ограничивающая политика по пользователю (0.5.0) | любая чужая политика считается разрешающей | готовность | 2 из 16 |
 
 Спеки мутаций 0.1.0 (генератор без FORCE, `WITH CHECK (true)`, политика без `NULLIF`, сессионный `SET`, каждая проверка `assertScopeReady` и гейта) остаются в наборе. Перед правками 0.2.0 новые спеки прогнаны на коде 0.1.0: 51 красный из 146. Второй круг: новые и изменённые спеки на первой редакции 0.2.0 — 28 красных из 145.
+
+## Безопасность
+
+Об уязвимостях сообщайте закрыто, как описано в [SECURITY.md](./SECURITY.md); пожалуйста, не открывайте для этого публичный issue.
 
 ## Лицензия
 

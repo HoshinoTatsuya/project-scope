@@ -42,7 +42,7 @@ Not on drizzle, or not on Node? The same check runs as a command against the dat
 
 ```sh
 # DATABASE_URL: the application role's login without the password; PGPASSWORD from your secret store
-npx @hoshinotatsuya/project-scope@0.6.0 check --config scope.json --sarif-file project-scope.sarif
+npx @hoshinotatsuya/project-scope@0.6.1 check --config scope.json --sarif-file project-scope.sarif
 # exit 0 ready, 10 findings, 11 could not determine, 3 cannot connect, 2 wrong call
 ```
 
@@ -200,7 +200,7 @@ dependencies), `/drizzle` (drizzle-kit policies), `/gate` (gate functions, loads
 `project-scope`. CommonJS with ESM type declarations; checked with `commonjs`, `node16`, `nodenext` and `bundler`
 resolution.
 
-Only the check (a Prisma, Kysely or non-Node project): `npx @hoshinotatsuya/project-scope@0.6.0 check …` needs no
+Only the check (a Prisma, Kysely or non-Node project): `npx @hoshinotatsuya/project-scope@0.6.1 check …` needs no
 install; for the in-process API `pnpm add @hoshinotatsuya/project-scope pg` is enough. drizzle-orm and pg-runtime
 are optional peers: a package manager no longer warns when a drizzle project forgets pg-runtime, and importing the
 root entry without it fails at load and names it.
@@ -546,7 +546,7 @@ jobs:
           DATABASE_URL: postgres://postgres:ci-only@localhost:5432/postgres
       - name: Check isolation as the application role
         run: >-
-          npx --yes @hoshinotatsuya/project-scope@0.6.0 check
+          npx --yes @hoshinotatsuya/project-scope@0.6.1 check
           --config scope.json
           --json-file project-scope.json
           --sarif-file project-scope.sarif
@@ -567,7 +567,7 @@ jobs:
           path: project-scope.json
 ```
 
-**Without a Node project** (Python, Go, Prisma on another runtime): `npx --yes @hoshinotatsuya/project-scope@0.6.0`
+**Without a Node project** (Python, Go, Prisma on another runtime): `npx --yes @hoshinotatsuya/project-scope@0.6.1`
 needs only Node 24 (`actions/setup-node`); it installs the package and `pg`, nothing of drizzle (the consumer
 matrix runs the bin with only `pg` next to it; without `pg`, `check` is exit 2 naming it, and `policies` runs). In
 a Node project with the package installed:
@@ -640,6 +640,21 @@ visible characters, `CROSS_SCOPE_LIMITS`) goes to the transaction setting `scope
 triggers; setting a scope context or changing the reason inside the work — `ScopeConflictError` and rollback.
 
 ### `assertScopeReady(pool, scope, { timeoutMs?, canonicalFrom? })` → `Promise<void>`
+
+<!-- example: examples/startup.ts -->
+```ts
+import { assertScopeReady, type ScopeReadyOptions } from '@hoshinotatsuya/project-scope';
+import type { Pool } from 'pg';
+import { projectScope } from './scope';
+
+// `pool` is the pool whose role the application works under (`db.$client`). A replica in recovery cannot
+// build the policy reference itself: build it on the primary of the same database.
+export const startup = async (pool: Pool, replicaPool: Pool, primaryPool: Pool): Promise<void> => {
+  await assertScopeReady(pool, projectScope);
+  const replicaOptions: ScopeReadyOptions = { canonicalFrom: primaryPool, timeoutMs: 10_000 };
+  await assertScopeReady(replicaPool, projectScope, replicaOptions);
+};
+```
 
 Call it at startup with the pool the application works under. It judges the **catalog**, not the list: listed
 tables, their partitions and descendants, their ancestors, any table or view with the scope column in any schema,
@@ -1011,6 +1026,10 @@ published declarations against both lines (`scripts/check-public-types.sh`). Dat
 suites run under an **application role without superuser and BYPASSRLS that owns the tables** (the strictest
 layout); `PG_TEST_IMAGE=postgres:15-alpine` (… `19-alpine`) selects the server version.
 `scripts/layout-oracle.sh` re-records how golang-migrate, dbmate and Flyway order the migration fixtures.
+
+## Security
+
+Report vulnerabilities privately, as described in [SECURITY.md](./SECURITY.md); please do not open a public issue for one.
 
 ## License
 

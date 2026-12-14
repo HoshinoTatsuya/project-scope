@@ -4,6 +4,18 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package uses
 [Semantic Versioning](https://semver.org/) (before 1.0 a breaking change bumps the minor version).
 
+## 0.6.1 — 2026-12-14
+
+### Documentation
+
+- `SECURITY.md`: how to report a vulnerability privately (a GitHub private security advisory), what to
+  expect and which versions get fixes; both READMEs link it.
+- The startup check with a replica (`canonicalFrom`) is `examples/startup.ts`, type-checked and quoted
+  in both READMEs; in README.ru.md it was a block that nothing compiled.
+- The README examples check (`scripts/check-readme-examples.cjs`, part of `pnpm typecheck`) refuses a
+  TypeScript or JavaScript block without an `<!-- example: examples/<file> -->` marker; it used to skip
+  such blocks, so they were checked by nobody.
+
 ## 0.6.0 — 2026-12-08
 
 ### Added
