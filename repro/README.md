@@ -15,14 +15,14 @@ sh repro/run.sh
 
 Needs Docker, Node.js 24 or newer and pnpm. The script installs and builds the package (the repro scripts import
 it by its name, `@hoshinotatsuya/project-scope`, as a consumer would), starts a throwaway `postgres:17.12-alpine`
-and PgBouncer 1.26.1 (`edoburu/pgbouncer`, pinned by digest) in transaction mode in front of it, runs the five
+and PgBouncer 1.26.2 (`edoburu/pgbouncer`, pinned by digest) in transaction mode in front of it, runs the five
 scripts one after the other and removes the containers. The first line of the output prints the versions the run
 actually got. A whole run took 5 seconds here, build included, once the images were pulled.
 
 - `REPRO_PG_IMAGE=postgres:15-alpine sh repro/run.sh` picks another server (15 is the oldest supported, the view
   fix needs `security_invoker`); use a current minor: 15.20 and 17.12 fix RLS-related vulnerabilities
   ([release notes](https://www.postgresql.org/docs/release/17.12/)); `REPRO_PG_IMAGE=postgres:19-alpine` (19.0)
-  passes all five scripts as well (8 December 2026);
+  passes all five scripts as well (22 December 2026);
 - `REPRO_SKIP_BUILD=1` skips `pnpm install` and `pnpm build` when the package is already built;
 - one script on an already running stand: `REPRO_PG_URL=… REPRO_POOLER_URL=… node repro/03-tolerant-policy.mjs`
   (superuser addresses; the scripts create their own roles and databases, so give them a throwaway server).
@@ -52,11 +52,11 @@ forgot `WHERE tenant_id = …`: the case RLS is there for.
 
 ## Expected output
 
-The output of `REPRO_PG_IMAGE=postgres:15-alpine sh repro/run.sh` on 8 December 2026, project-scope 0.5.0 (server pids differ
+The output of `REPRO_PG_IMAGE=postgres:15-alpine sh repro/run.sh` on 22 December 2026, project-scope 0.6.2 (server pids differ
 from run to run):
 
 ```text
-PostgreSQL: 15.20 (postgres:15-alpine), PgBouncer: PgBouncer 1.26.1 (edoburu/pgbouncer@sha256:8638aa563607256d3c7440437534195f1066a92b68015d89ae9d6b935b444a6d)
+PostgreSQL: 15.20 (postgres:15-alpine), PgBouncer: PgBouncer 1.26.2 (edoburu/pgbouncer@sha256:001ba8507c02529935f25116d7ca678b95a1112c7b1d8b682f6d986b8c76f28c)
 
 Pitfall 1: the table owner bypasses its own policies without FORCE ROW LEVEL SECURITY
 
@@ -117,12 +117,12 @@ Pitfall 4: a session SET under PgBouncer (transaction mode) hands the tenant to 
 
 BEFORE  "SET app.tenant_id = ..." at the start of a request, the generated FORCE RLS policy in place
   assertScopeReady at startup, before any request: ready
-  request of tenant A (server pid 131) reads 2 rows: a.1, a.2
-  next request, no tenant set (server pid 131): app.tenant_id = 11111111-1111-4111-8111-111111111111, reads 2 rows: a.1, a.2
+  request of tenant A (server pid 132) reads 2 rows: a.1, a.2
+  next request, no tenant set (server pid 132): app.tenant_id = 11111111-1111-4111-8111-111111111111, reads 2 rows: a.1, a.2
   assertScopeReady again, while the session value sits on the server connection: refused [context-outside-transaction]
 AFTER   withScope(db, scope, tenant, work, { transactionPooler: true })
-  withScope for tenant A (server pid 131) reads 2 rows: a.1, a.2
-  next request, no tenant set (server pid 131): app.tenant_id = '', reads 0 rows
+  withScope for tenant A (server pid 132) reads 2 rows: a.1, a.2
+  next request, no tenant set (server pid 132): app.tenant_id = '', reads 0 rows
   a session "SET app.tenant_id = '22222222-2222-4222-8222-222222222222'" inside withScope: refused (PoolerIncompatibleError)
   a session "SELECT set_config($1, $2, false)" inside withScope: refused (PoolerIncompatibleError)
   assertScopeReady through the pooler: ready

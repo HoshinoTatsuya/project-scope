@@ -42,7 +42,7 @@ Not on drizzle, or not on Node? The same check runs as a command against the dat
 
 ```sh
 # DATABASE_URL: the application role's login without the password; PGPASSWORD from your secret store
-npx @hoshinotatsuya/project-scope@0.6.1 check --config scope.json --sarif-file project-scope.sarif
+npx @hoshinotatsuya/project-scope@0.6.2 check --config scope.json --sarif-file project-scope.sarif
 # exit 0 ready, 10 findings, 11 could not determine, 3 cannot connect, 2 wrong call
 ```
 
@@ -191,7 +191,7 @@ pnpm add -D @types/pg   # optional, for TypeScript
 
 | Peer | Range | Why |
 |---|---|---|
-| `@hoshinotatsuya/pg-runtime` | `^0.7.1` … `^0.13.0` (0.10.0 or later for drizzle-orm 1.0); optional since 0.6.0 | transactions, session reset, pooler guard — **one copy per process** (nesting is detected through it). Needed by the root entry; `/check` and the CLI do not load it |
+| `@hoshinotatsuya/pg-runtime` | `^0.7.1` … `^0.13.0`, `^0.14.1` (0.10.0 or later for drizzle-orm 1.0); optional since 0.6.0 | transactions, session reset, pooler guard — **one copy per process** (nesting is detected through it). Needed by the root entry; `/check` and the CLI do not load it |
 | `drizzle-orm` | `>=0.45.2 <0.46 \|\| >=1.0.0-rc.6 <2` ([both lines](#requirements-drizzle-orm-045-and-10)); optional since 0.6.0 | the database handle (`drizzle({ client: pool })`), `scopePgPolicies`, the schema gate. Needed by the root entry, `/drizzle` and `/gate`; `/check` and the CLI do not load it |
 | `pg` | `^8.18.0` | driver |
 | `@jest/globals` | `>=29` (optional) | only for the `/gate/jest` entry |
@@ -203,7 +203,7 @@ dependencies), `/drizzle` (drizzle-kit policies), `/gate` (gate functions, loads
 `project-scope`. CommonJS with ESM type declarations; checked with `commonjs`, `node16`, `nodenext` and `bundler`
 resolution.
 
-Only the check (a Prisma, Kysely or non-Node project): `npx @hoshinotatsuya/project-scope@0.6.1 check …` needs no
+Only the check (a Prisma, Kysely or non-Node project): `npx @hoshinotatsuya/project-scope@0.6.2 check …` needs no
 install; for the in-process API `pnpm add @hoshinotatsuya/project-scope pg` is enough. drizzle-orm and pg-runtime
 are optional peers: a package manager no longer warns when a drizzle project forgets pg-runtime, and importing the
 root entry without it fails at load and names it.
@@ -549,7 +549,7 @@ jobs:
           DATABASE_URL: postgres://postgres:ci-only@localhost:5432/postgres
       - name: Check isolation as the application role
         run: >-
-          npx --yes @hoshinotatsuya/project-scope@0.6.1 check
+          npx --yes @hoshinotatsuya/project-scope@0.6.2 check
           --config scope.json
           --json-file project-scope.json
           --sarif-file project-scope.sarif
@@ -570,7 +570,7 @@ jobs:
           path: project-scope.json
 ```
 
-**Without a Node project** (Python, Go, Prisma on another runtime): `npx --yes @hoshinotatsuya/project-scope@0.6.1`
+**Without a Node project** (Python, Go, Prisma on another runtime): `npx --yes @hoshinotatsuya/project-scope@0.6.2`
 needs only Node 24 (`actions/setup-node`); it installs the package and `pg`, nothing of drizzle (the consumer
 matrix runs the bin with only `pg` next to it; without `pg`, `check` is exit 2 naming it, and `policies` runs). In
 a Node project with the package installed:
@@ -616,7 +616,9 @@ Runs `work(tx, client)` in a transaction with `set_config(setting, id, true)` (t
 - the context must be unchanged at the end of the work, and no cross-scope reason may be set — otherwise
   `ScopeConflictError` and rollback; session values of both settings are reset before COMMIT;
 - a nested `withScope` of the same scope and value on the same pool is a savepoint; another value, another scope
-  on the same pool or a cross-scope frame — `ScopeConflictError`;
+  on the same pool or a cross-scope frame — `ScopeConflictError`. Nested calls started together (`Promise.all`) are
+  safe only with pg-runtime 0.14.1 or later, which runs them one after another: with earlier versions the rollback of
+  one erases what its neighbour wrote and reported as done;
 - without a pooler the connection is fully cleaned after the transaction (`resetSession` of pg-runtime);
 - `options` are the `transactionKeepingFailure` options of pg-runtime (`statementTimeoutMs`, `retry`,
   `transactionPooler`, `localSettings`, …) except `nested`; `resetSession` may only be `true`; `localSettings` may
@@ -992,7 +994,7 @@ The API of this package is the same on both lines.
 
 - Node.js ≥ 24 (the CLI refuses an older Node with exit 2 before loading anything else).
 - PostgreSQL 15, 16, 17, 18 and 19 (the full suite runs on each, CI on the minors 15.20, 16.16, 17.12, 18.7 and
-  19.0); real PgBouncer 1.26.1 (pinned by digest) in transaction mode in front of 15–19; hot standby on 15–19; the
+  19.0); real PgBouncer 1.26.2 (pinned by digest) in transaction mode in front of 15–19; hot standby on 15–19; the
   [`repro/`](repro) scripts pass on 19.0 too. Below 15 there is no `security_invoker` for views. Run a current minor:
   15.20, 16.16, 17.12 and 18.7 fix RLS-related vulnerabilities
   ([17.12 release notes](https://www.postgresql.org/docs/release/17.12/)). Odyssey is not tested.
@@ -1011,7 +1013,7 @@ pnpm test             # builds, then needs Docker: a throwaway postgres:17.12-al
 pnpm test:replica     # needs Docker: primary + hot standby (streaming replication)
 pnpm test:pgbouncer   # needs Docker: PostgreSQL behind PgBouncer (edoburu/pgbouncer) in transaction mode
 pnpm test:consumers   # packs the build into throwaway commonjs/node16/nodenext/ESM projects,
-                      # with pg-runtime 0.11.0, 0.10.0 and 0.9.1, and projects with only pg (/check, the bin)
+                      # with pg-runtime 0.14.1, 0.13.2, 0.11.0, 0.10.0 and 0.9.1, and projects with only pg (/check, the bin)
 pnpm build
 pnpm build && scripts/with-postgres.sh node bench/withscope-cost.cjs   # the Cost tables
 pnpm build && scripts/with-postgres.sh node bench/policy-cost.cjs

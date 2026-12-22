@@ -266,6 +266,28 @@ describeDb('scope isolation under the application role [PG_TEST_URL required]', 
     expect(crossPool).toBeInstanceOf(ScopeConflictError);
   });
 
+  it('nested withScope calls started together (Promise.all): the rollback of one does not erase what its neighbour wrote', async () => {
+    const insert = (client: PoolClient, body: string) =>
+      client.query('INSERT INTO items (project_id, body) VALUES ($1, $2)', [PROJECT.a, body]);
+    const settled = await withScope(database.appDb, scope, PROJECT.a, async () =>
+      Promise.allSettled([
+        withScope(database.appDb, scope, PROJECT.a, async (_tx, client) => {
+          await insert(client, 'a.refused');
+          await client.query('SELECT pg_sleep(0.05)');
+          throw new Error('refused by the application');
+        }),
+        withScope(database.appDb, scope, PROJECT.a, async (_tx, client) => insert(client, 'a.kept')),
+      ]),
+    );
+    try {
+      expect(settled.map((result) => result.status)).toEqual(['rejected', 'fulfilled']);
+      expect(String((settled[0] as PromiseRejectedResult).reason)).toContain('refused by the application');
+      expect(await bodiesOf(database.admin, 'items')).toEqual(['a.1', 'a.2', 'a.kept', 'b.1']);
+    } finally {
+      await database.admin.query("DELETE FROM items WHERE body IN ('a.kept', 'a.refused')");
+    }
+  });
+
   it('another scope on THE SAME pool inside a scope work — ScopeConflictError: two scopes in one transaction', async () => {
     const tenant = defineProjectScope({
       setting: 'app.tenant_id',

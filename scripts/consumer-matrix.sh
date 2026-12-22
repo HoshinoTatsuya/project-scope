@@ -92,7 +92,7 @@ it('the gate harness for jest loads in the consumer jest', () => {
 
 failures=0
 run_case() {
-  local label="$1" module="$2" resolution="$3" type="$4" jest="$5" runtime="${6:-0.13.0}" drizzle="${7:-0.45.2}"
+  local label="$1" module="$2" resolution="$3" type="$4" jest="$5" runtime="${6:-0.14.1}" drizzle="${7:-0.45.2}"
   local dir="${WORK}/${label}"
   mkdir -p "${dir}/src"
   cat >"${dir}/package.json" <<JSON
@@ -217,11 +217,13 @@ run_case node16 node16 node16 commonjs jest
 run_case nodenext nodenext nodenext commonjs jest
 run_case bundler-esm esnext bundler module tsc-only
 run_case nodenext-esm nodenext nodenext module tsc-only
-run_case commonjs-drizzle1 commonjs "" commonjs jest 0.11.0 1.0.0-rc.6
-run_case nodenext-drizzle1 nodenext nodenext commonjs jest 0.11.0 1.0.0-rc.6
-run_case nodenext-esm-drizzle1 nodenext nodenext module tsc-only 0.11.0 1.0.0-rc.6
-# The earlier published pg-runtime lines of the peer range: 0.10 (its first release with drizzle-orm 1.0) on both
+run_case commonjs-drizzle1 commonjs "" commonjs jest 0.14.1 1.0.0-rc.6
+run_case nodenext-drizzle1 nodenext nodenext commonjs jest 0.14.1 1.0.0-rc.6
+run_case nodenext-esm-drizzle1 nodenext nodenext module tsc-only 0.14.1 1.0.0-rc.6
+# The earlier published pg-runtime lines of the peer range: 0.13 on drizzle-orm 0.45, 0.11 on 1.0, 0.10 (its first release with drizzle-orm 1.0) on both
 # drizzle lines, and 0.9 on drizzle-orm 0.45 (0.9 does not accept 1.0).
+run_case commonjs-runtime013 commonjs "" commonjs jest 0.13.2
+run_case commonjs-runtime011-drizzle1 commonjs "" commonjs jest 0.11.0 1.0.0-rc.6
 run_case commonjs-runtime010 commonjs "" commonjs jest 0.10.0
 run_case commonjs-runtime010-drizzle1 commonjs "" commonjs jest 0.10.0 1.0.0-rc.6
 run_case commonjs-runtime091 commonjs "" commonjs jest 0.9.1

@@ -4,7 +4,19 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package uses
 [Semantic Versioning](https://semver.org/) (before 1.0 a breaking change bumps the minor version).
 
-## [Unreleased]
+## 0.6.2 — 2026-12-22
+
+### Changed
+
+- Peer `@hoshinotatsuya/pg-runtime` also accepts ^0.14.1 (tested on 0.14.1, now the devDependency). 0.14.0 is not in the range:
+  with it a refused nested `withScope` rolled back the outer one too.
+- With pg-runtime 0.14.1 nested `withScope` calls started together (`Promise.all`) run one after another, and the rollback of one
+  no longer erases what its neighbour wrote and reported as done. With earlier versions it still does; the README says so.
+
+### Tests
+
+- PgBouncer 1.26.2 (ten security fixes) replaces 1.26.1 in the pooler suite and in `repro/`. If you run 1.26.1 or older, upgrade it.
+- The consumer matrix covers pg-runtime 0.14.1, 0.13.2, 0.11.0, 0.10.0 and 0.9.1.
 
 ### Documentation
 

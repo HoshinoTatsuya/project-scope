@@ -8,7 +8,7 @@
 set -euo pipefail
 # Pinned images, as in repro/run.sh: a floating tag would make a run unrepeatable. PG_TEST_IMAGE picks another.
 IMAGE="${PG_TEST_IMAGE:-postgres:17.12-alpine}"
-POOLER_IMAGE="${PG_POOLER_IMAGE:-edoburu/pgbouncer@sha256:8638aa563607256d3c7440437534195f1066a92b68015d89ae9d6b935b444a6d}"
+POOLER_IMAGE="${PG_POOLER_IMAGE:-edoburu/pgbouncer@sha256:001ba8507c02529935f25116d7ca678b95a1112c7b1d8b682f6d986b8c76f28c}"
 TAG="project-scope-pooler-$$"
 NET="${TAG}-net"
 PG="${TAG}-pg"

@@ -42,7 +42,7 @@ export const listInvoices = (pool: Pool, tenantId: string) =>
 
 ```sh
 # DATABASE_URL — вход роли приложения без пароля; PGPASSWORD — из хранилища секретов
-npx @hoshinotatsuya/project-scope@0.6.1 check --config scope.json --sarif-file project-scope.sarif
+npx @hoshinotatsuya/project-scope@0.6.2 check --config scope.json --sarif-file project-scope.sarif
 # код 0 — готово, 10 — находки, 11 — не удалось определить, 3 — нет соединения, 2 — неверный вызов
 ```
 
@@ -169,12 +169,12 @@ pnpm add @hoshinotatsuya/project-scope @hoshinotatsuya/pg-runtime drizzle-orm pg
 pnpm add -D @types/pg   # необязательно, для TypeScript
 ```
 
-Peer-зависимости: `@hoshinotatsuya/pg-runtime` `^0.7.1 || ^0.8.0 || ^0.9.0 || ^0.10.0 || ^0.11.0 || ^0.12.0 || ^0.13.0` (одна копия на процесс: вложенность транзакций распознаётся через неё; с drizzle-orm 1.0 — 0.10.0 и новее), `drizzle-orm` `>=0.45.2 <0.46 || >=1.0.0-rc.6 <2` ([обе линии](#требования-drizzle-orm-045-и-10)), `pg` `^8.18.0`, `@jest/globals` `>=29` (необязательна, только для входа `/gate/jest`), `@types/pg` `>=8.15.0` (необязательна). Node.js ≥ 24, PostgreSQL 15–19.
+Peer-зависимости: `@hoshinotatsuya/pg-runtime` `^0.7.1 || ^0.8.0 || ^0.9.0 || ^0.10.0 || ^0.11.0 || ^0.12.0 || ^0.13.0 || ^0.14.1` (одна копия на процесс: вложенность транзакций распознаётся через неё; с drizzle-orm 1.0 — 0.10.0 и новее), `drizzle-orm` `>=0.45.2 <0.46 || >=1.0.0-rc.6 <2` ([обе линии](#требования-drizzle-orm-045-и-10)), `pg` `^8.18.0`, `@jest/globals` `>=29` (необязательна, только для входа `/gate/jest`), `@types/pg` `>=8.15.0` (необязательна). Node.js ≥ 24, PostgreSQL 15–19.
 
 С 0.6.0 `drizzle-orm` и `@hoshinotatsuya/pg-runtime` — необязательные peer-зависимости: они нужны корневому входу,
 `/drizzle` и `/gate`, а `/check` и CLI их не загружают. Цена: менеджер пакетов больше не предупреждает, если
 проект на drizzle забыл pg-runtime, — импорт корневого входа без неё падает при загрузке и называет её. Только
-проверка (проект на Prisma, Kysely или не на Node): `npx @hoshinotatsuya/project-scope@0.6.1 check …` не требует
+проверка (проект на Prisma, Kysely или не на Node): `npx @hoshinotatsuya/project-scope@0.6.2 check …` не требует
 установки, для API в процессе хватает `pnpm add @hoshinotatsuya/project-scope pg`. Входы: корневой, `/check`,
 `/drizzle`, `/gate`, `/gate/jest`, `/schema/report.v1.json` (JSON Schema отчёта CLI) и команда `project-scope`.
 
@@ -215,7 +215,7 @@ Peer-зависимости: `@hoshinotatsuya/pg-runtime` `^0.7.1 || ^0.8.0 || ^
   - обработчик connect, оставляющий на соединении временную таблицу, курсор WITH HOLD или сессионный advisory-лок, — отказ pg-runtime в первой транзакции до работы (уборка сняла бы их безвозвратно);
   - **под PgBouncer в transaction mode уборки нет** (pg-runtime её запрещает), и базовая линия клиента — то, что пулер держит за ним: параметры, о которых сервер сообщает клиенту (`TimeZone`, `application_name`, `DateStyle`, …; `search_path` — с Postgres 18). Остальные `SET` обработчика connect (`search_path` ниже 18, `work_mem`, `SET ROLE`) остаются на том серверном соединении, где выполнились: их видит сосед по пулеру, а сам клиент в следующей транзакции может получить чужие значения. Под пулером такие параметры — на роль или базу (`ALTER ROLE/DATABASE … SET`) или на транзакцию.
 - **Под пулером в transaction mode временные таблицы работы — только `ON COMMIT DROP`.** Без пулера соединение после каждой транзакции области чистится целиком; под пулером уборка после COMMIT ушла бы на чужое серверное соединение, и pg-runtime её запрещает. Вместо неё pg-runtime ≥ 0.7.0 отказывает сам: `CREATE TEMP TABLE` без `ON COMMIT DROP`, сессионный `SET`, `set_config(…, false)` в любой форме, курсор WITH HOLD — `PoolerIncompatibleError` до отправки; временная таблица, созданная в обход текста (`EXECUTE` в DO, функция), — `SessionStateLeakError` сверкой после транзакции, но уже ПОСЛЕ COMMIT (`committed: true`): таблица остаётся на серверном соединении, и её видит сосед (проверено, `pgbouncer.pooler.spec.ts`). Свои параметры (`app.*`) сверка pg-runtime не видит — параметр области и причину сквозного доступа, заданные в обход текста, снимает сброс в конце работы (`resetAppSettings` pg-runtime ≥ 0.7.1, ниже).
-- **Postgres 15–19.** Набор проходит на 15, 16, 17, 18 и 19; ниже 15 нет `security_invoker` представлений, и эти версии вне поддержки самого Postgres. Берите текущий минорный выпуск: 15.20, 16.16, 17.12 и 18.7 закрывают уязвимости, связанные с RLS ([примечания к 17.12](https://www.postgresql.org/docs/release/17.12/)). Пулер в transaction mode проверен настоящим PgBouncer 1.26.1 (образ закреплён по digest) перед Postgres 15, 16, 17, 18 и 19 (`pnpm test:pgbouncer`), горячая реплика — на 15, 16, 17, 18 и 19 (`pnpm test:replica`), сценарии [`repro/`](repro) проходят и на 19.0; CI идёт на закреплённых минорных выпусках 15.20, 16.16, 17.12, 18.7 и 19.0. Odyssey не проверялся.
+- **Postgres 15–19.** Набор проходит на 15, 16, 17, 18 и 19; ниже 15 нет `security_invoker` представлений, и эти версии вне поддержки самого Postgres. Берите текущий минорный выпуск: 15.20, 16.16, 17.12 и 18.7 закрывают уязвимости, связанные с RLS ([примечания к 17.12](https://www.postgresql.org/docs/release/17.12/)). Пулер в transaction mode проверен настоящим PgBouncer 1.26.2 (образ закреплён по digest) перед Postgres 15, 16, 17, 18 и 19 (`pnpm test:pgbouncer`), горячая реплика — на 15, 16, 17, 18 и 19 (`pnpm test:replica`), сценарии [`repro/`](repro) проходят и на 19.0; CI идёт на закреплённых минорных выпусках 15.20, 16.16, 17.12, 18.7 и 19.0. Odyssey не проверялся.
 
 ## Как подключить
 
@@ -367,7 +367,7 @@ export const invoices = pgTable(
 - значение уходит `set_config('app.project_id', id, true)` тем же запросом, что таймауты pg-runtime (`localSettings`) — на транзакцию, не на сессию: следующий владелец соединения пула (и сосед под PgBouncer/Odyssey в transaction mode) контекста не видит;
 - значение проверяется по типу колонки до запроса: пустое, не uuid, вне диапазона `integer`/`bigint`, управляющие и невидимые символы (NUL, пробел нулевой ширины, BOM, заполнители вроде U+3164), одиночный суррогат UTF-16 (Node отправил бы его как U+FFFD, и `'a\ud800b'` с `'a\udc00b'` стали бы одной областью), пробел по краям, запись не в NFKC (разложенные, полноширинные символы) — отказ; типы тоже: значение — `ScopeId<тип колонки>`, для uuid, text и varchar — только строка (число отвергает компилятор); целое приводится к одной записи (`-0` → `0`), uuid — к нижнему регистру. Само значение в текст отказа не попадает (он уходит в логи);
 - к концу работы, до COMMIT, контекст обязан остаться тем же, а причины сквозного доступа — не быть: работа (или вложенная работа), сменившая `app.project_id` или задавшая причину, получает `ScopeConflictError`, и транзакция откатывается вместе со своими `SET`. Затем, до COMMIT, сессионные значения обоих параметров сбрасывает pg-runtime (`resetAppSettings`, нужен ≥ 0.7.1) к значению по умолчанию сессии — тому, что видит свежая сессия: `set_config(…, false)` или `SET` из работы не достаётся следующему владельцу соединения. Сброс идёт и под `transactionPooler`: его шлёт сам pg-runtime, а та же форма из работы — по-прежнему `PoolerIncompatibleError`. Это единственное, что снимает значение, оставленное работой в обход фильтра (`EXECUTE` в DO, функция): своих параметров сверка pg-runtime не видит. Свои имена в `resetAppSettings` вызывающий передаёт как есть — пакет добавляет к ним параметры области. Запрос, отложенный работой (`setImmediate`, незаждённый промис), после её возврата — `TransactionClientMisuseError`, как у pg-runtime после конца работы: иначе он попал бы в транзакцию между проверкой и COMMIT. Без пулера после транзакции соединение чистится целиком (`resetSession`; `resetSession` — только `true`, `false` отвергают типы и рантайм; что это значит для параметров соединения — «Чего это НЕ делает»);
-- вложенный `withScope` той же области на том же пуле — точка сохранения во внешней транзакции; на другом пуле — своя транзакция на своём соединении; другое значение (на любом пуле), другая область на том же пуле, сквозной доступ — `ScopeConflictError`;
+- вложенный `withScope` той же области на том же пуле — точка сохранения во внешней транзакции; на другом пуле — своя транзакция на своём соединении; другое значение (на любом пуле), другая область на том же пуле, сквозной доступ — `ScopeConflictError`. Вложенные вызовы, запущенные одновременно (`Promise.all`), безопасны только с pg-runtime 0.14.1 и новее: он выполняет их по очереди. С более ранними версиями откат одного стирал запись соседа, о которой тот уже сообщил «готово»;
 - остальные опции — опции `transactionKeepingFailure` (`statementTimeoutMs`, `retry`, `transactionPooler`, …), кроме `nested`. В `localSettings` нельзя параметры области и причины (в любом регистре: Postgres имена параметров регистр не различает) и смену роли транзакции (`role`, `session_authorization`).
 - режим пулера без пробы сессии: `{ transactionPooler: true, sessionStateCheck: false }` оставляет текстовый фильтр pg-runtime (сессионный `SET` или `set_config(…, false)` в работе отклоняется до отправки) и сброс параметров области перед COMMIT, а убирает пробу сессии, которую pg-runtime шлёт вместе с BEGIN и COMMIT, — большую часть цены режима пулера ([Цена](#цена)). Что теряется: о встроенном состоянии сессии, изменённом в обход текстового фильтра (`SET search_path` или `SET ROLE` через `EXECUTE` в блоке `DO` или в функции), больше никто не сообщает ([`isolation.db.spec.ts`](src/context/isolation.db.spec.ts), «transactionPooler with sessionStateCheck: false …»).
 - ошибки pg-runtime проходят как есть, среди них `PoolerIncompatibleError` (оператор работы, который оставил бы состояние сессии за пулером, — отказ до отправки) и `SessionStateLeakError`. Отказ оператора, отправленного через `client`, приходит самим собой. Отказ оператора через `tx` приходит самим собой с pg-runtime 0.11.0 и новее (обёртка drizzle `DrizzleQueryError` с текстом оператора в `query` — в поле ошибки `queryError`); с pg-runtime до 0.10 включительно — как `cause` обёртки drizzle `DrizzleQueryError`. Обход цепочки `cause`, начатый с самой ошибки, работает с любой версией ([`isolation.db.spec.ts`](src/context/isolation.db.spec.ts), «… a session SET sent through tx …»).
@@ -703,7 +703,7 @@ jobs:
           DATABASE_URL: postgres://postgres:ci-only@localhost:5432/postgres
       - name: Check isolation as the application role
         run: >-
-          npx --yes @hoshinotatsuya/project-scope@0.6.1 check
+          npx --yes @hoshinotatsuya/project-scope@0.6.2 check
           --config scope.json
           --json-file project-scope.json
           --sarif-file project-scope.sarif
@@ -724,7 +724,7 @@ jobs:
           path: project-scope.json
 ```
 
-**Без проекта на Node** (Python, Go, Prisma на другом рантайме): `npx --yes @hoshinotatsuya/project-scope@0.6.1`
+**Без проекта на Node** (Python, Go, Prisma на другом рантайме): `npx --yes @hoshinotatsuya/project-scope@0.6.2`
 нужен только Node 24 (`actions/setup-node`); ставятся пакет и `pg`, ничего от drizzle (матрица потребителей
 запускает команду, рядом с которой стоит только `pg`; без `pg` команда `check` — код 2 с названием пакета, а
 `policies` работает). В проекте на Node с установленным пакетом:
