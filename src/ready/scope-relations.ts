@@ -89,6 +89,10 @@ export async function scopeRelations(
               WHERE a.attrelid = c.oid AND a.attname = $1 AND a.attnum > 0 AND NOT a.attisdropped) AS deterministic,
             COALESCE((SELECT o.option_value FROM pg_options_to_table(c.reloptions) o
                        WHERE o.option_name = 'security_invoker'), '') AS invoker,
+            ARRAY(SELECT DISTINCT d.refobjid::text FROM pg_rewrite r
+                    JOIN pg_depend d ON d.classid = 'pg_rewrite'::regclass AND d.objid = r.oid
+                                    AND d.refclassid = 'pg_class'::regclass AND d.refobjid <> r.ev_class
+                   WHERE r.ev_class = c.oid AND r.rulename = '_RETURN' ORDER BY 1) AS reads,
             EXISTS (SELECT 1 FROM reachable x WHERE has_table_privilege(x.oid, c.oid, 'TRUNCATE')) AS truncate,
             EXISTS (SELECT 1 FROM reachable x
                      WHERE has_table_privilege(x.oid, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')

@@ -20,6 +20,7 @@ export async function collectProblems(
   options: ScopeReadyOptions,
   acquire: (from: Pool) => Promise<PoolClient>,
   release: (client: PoolClient, broken?: Error) => void,
+  deadline: number,
 ): Promise<ScopeProblem[]> {
   let client: PoolClient;
   try {
@@ -41,7 +42,10 @@ export async function collectProblems(
         };
   let broken: Error | undefined;
   try {
-    const result = await sessionProblems(poolClientSession(client), scope, reference, 'canonicalFrom');
+    const result = await sessionProblems(poolClientSession(client), scope, reference, 'canonicalFrom', {
+      deadline,
+      single: true,
+    });
     broken = result.broken;
     return result.problems;
   } finally {

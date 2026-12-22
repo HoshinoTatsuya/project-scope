@@ -3,7 +3,8 @@
  * `items` as `public.items`, while the server creates and looks up the name in the FIRST schema of the path.
  * Safe: `public` first, `"$user", public` (the default path — a role without
  * its own schema), `DEFAULT`. A value that cannot be parsed moves them
- * (cannot determine = a refusal).
+ * (cannot determine = a refusal). An empty path (the header of a pg_dump file) moves nothing: the server
+ * refuses to create or find a name without a schema.
  */
 export function searchPathMovesNames(value: string | undefined): boolean {
   if (value === undefined) {
@@ -20,7 +21,7 @@ export function searchPathMovesNames(value: string | undefined): boolean {
     )
     .filter((entry) => entry !== '');
   const [first, second] = entries.map((entry) => (entry === '$user' ? entry : entry.toLowerCase()));
-  if (first === 'default' && entries.length === 1) {
+  if (entries.length === 0 || (first === 'default' && entries.length === 1)) {
     return false;
   }
   return !(first === 'public' || (first === '$user' && second === 'public'));

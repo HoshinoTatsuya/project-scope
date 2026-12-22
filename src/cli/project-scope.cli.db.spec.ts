@@ -847,6 +847,77 @@ describeDb('the project-scope CLI, built, against PostgreSQL [PG_TEST_URL requir
     }
   }, 45_000);
 
+  it('SIGTERM while the server accepts and never answers: exit 8 at once, not after the attempt times out', async () => {
+    const proxy = await FaultProxy.start({ host: fixture.host, port: fixture.port });
+    try {
+      proxy.blackholeNew();
+      const url = new URL(fixture.url(fixture.roles.fixedApp, fixture.databases.fixed));
+      url.hostname = proxy.host;
+      url.port = String(proxy.port);
+      const dir = workDir();
+      let sent = false;
+      const run = await cli(
+        ['check', '--config', configFile(dir, fixture.scopes.fixed), '--json'],
+        { DATABASE_URL: url.toString() },
+        dir,
+        (text, kill) => {
+          if (!sent && text.includes('connecting to')) {
+            // The socket is open by then, and the attempt has 10 s.
+            sent = true;
+            setTimeout(() => kill('SIGTERM'), 300);
+          }
+        },
+      );
+      const document = report(run.stdout);
+      expect([run.code, document.signal]).toEqual([EXIT_CODE.interrupted, 'SIGTERM']);
+      // The attempt ended by the signal: one that ran out of time says "timeout".
+      expect(document.error?.message).toMatch(/interrupted/);
+      expect(document.error?.message).not.toMatch(/timeout/);
+    } finally {
+      await proxy.close();
+    }
+  }, 30_000);
+
+  it('the reported connection is the one the driver opens: the query of the URL and the PG* variables count', async () => {
+    const dir = workDir();
+    const config = configFile(dir, fixture.scopes.fixed);
+    const url = new URL(fixture.url(fixture.roles.fixedApp, fixture.databases.fixed));
+    const opened = { host: fixture.host, port: fixture.port, database: fixture.databases.fixed };
+    // The host and the port of the authority part are closed: only the query leads to the server.
+    const query = new URL(url);
+    query.port = '1';
+    query.searchParams.set('host', fixture.host);
+    query.searchParams.set('port', String(fixture.port));
+    const noPort = new URL(url);
+    noPort.port = '';
+    for (const env of [
+      { DATABASE_URL: query.toString() },
+      { DATABASE_URL: noPort.toString(), PGPORT: String(fixture.port) },
+    ]) {
+      const run = await cli(['check', '--config', config, '--json'], env, dir);
+      expect([run.code, report(run.stdout).connection]).toEqual([
+        EXIT_CODE.ok,
+        { ...opened, user: fixture.roles.fixedApp, source: 'DATABASE_URL' },
+      ]);
+    }
+  }, 30_000);
+
+  it('a reader that closed the pipe does not change the exit code', async () => {
+    const dir = workDir();
+    const bin = join(__dirname, '..', '..', 'dist', 'cli', 'project-scope.js');
+    const closed = (args: string, env: Record<string, string>) =>
+      spawnSync('/bin/bash', ['-c', `"$NODE" "$BIN" ${args} | true; echo "code \${PIPESTATUS[0]}"`], {
+        cwd: dir,
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH ?? '', NODE: process.execPath, BIN: bin, ...env },
+      });
+    configFile(dir, fixture.scopes.fixed);
+    const refused = closed('check --config scope.json --json', {});
+    expect(refused.stdout).toContain(`code ${EXIT_CODE.usage}\n`);
+    expect(refused.stderr).not.toContain('EPIPE');
+    expect(closed('policies --config scope.json', {}).stdout).toContain(`code ${EXIT_CODE.ok}\n`);
+  }, 30_000);
+
   it('a hot standby check takes the policy reference from --reference-url-env (here the same primary): ready', async () => {
     const dir = workDir();
     const run = await cli(

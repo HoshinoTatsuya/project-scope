@@ -17,19 +17,31 @@ import type { ProjectScope } from '../types/project-scope.type';
  * scope transaction, `scopeAppSettings`). Otherwise `set_config(…, false)` from the
  * work would stay on the pool connection, and the next owner of the connection (under
  * a transaction-mode pooler, a neighbour) "without context" would see this scope.
+ *
+ * `outermost`: the same message first sends `SET CONSTRAINTS ALL IMMEDIATE`, so deferred constraint triggers fire here,
+ * under the scope of the work. Left to COMMIT they would run after the reset of the scope parameters: a trigger that
+ * checks by reading would see zero rows and let anything through. A nested work leaves them to the outermost one.
+ * No extra round trip: one text without bound parameters (the names are checked by `defineProjectScope`: letters,
+ * digits, `_`, `$` and a dot).
  */
 export async function assertContextKept(
   query: PoolClient['query'],
   scope: ProjectScope,
   expected: ExpectedContext,
+  outermost: boolean,
 ): Promise<void> {
   let row: { context: string | null; reason: string | null } | undefined;
   try {
-    const { rows } = await query<{ context: string | null; reason: string | null }>(
-      'SELECT current_setting($1, true) AS context, current_setting($2, true) AS reason',
-      [scope.setting, scope.reasonSetting],
-    );
-    row = rows[0];
+    const read = `SELECT current_setting('${scope.setting}', true) AS context, current_setting('${scope.reasonSetting}', true) AS reason`;
+    const answer: unknown = await query(outermost ? `SET CONSTRAINTS ALL IMMEDIATE; ${read}` : read);
+    // Two statements in one message are answered with an array of results.
+    const last = (Array.isArray(answer) ? answer.at(-1) : answer) as
+      | { rows?: { context: string | null; reason: string | null }[] }
+      | undefined;
+    row = last?.rows?.[0];
+    if (row === undefined) {
+      throw new Error(`the context ${scope.setting} was not read at the end of the work`);
+    }
   } catch (error) {
     // The work caught a query error and returned success: COMMIT becomes a rollback, there is nothing to check.
     if ((error as { code?: unknown }).code === SQL_STATE.inFailedTransaction) {
@@ -37,8 +49,8 @@ export async function assertContextKept(
     }
     throw error;
   }
-  const context = row?.context ?? '';
-  const reason = row?.reason ?? '';
+  const context = row.context ?? '';
+  const reason = row.reason ?? '';
   if (context !== (expected.value ?? '')) {
     throw new ScopeConflictError(
       `context ${scope.setting} changed inside a ${expected.value === null ? 'cross-scope access' : 'scope'} work: ` +

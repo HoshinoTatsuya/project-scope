@@ -15,7 +15,9 @@ import type { ProjectScope } from '../types/project-scope.type';
 import type { ScopeFrame } from '../types/scope-frame.type';
 import type { ScopeTransactionOptions } from '../types/scope-transaction-options.type';
 import { assertContextKept } from './assert-context-kept';
+import { duringWork } from './during-work';
 import { fencedWork } from './fenced-work';
+import { ownTransactionOptions } from './own-transaction-options';
 import { scopeAppSettings } from './scope-app-settings';
 import { SCOPE_FRAMES } from './scope-frames';
 import { sessionReset } from './session-reset';
@@ -49,6 +51,7 @@ export async function withCrossScope<
   work: (tx: Tx, client: PoolClient) => Promise<T>,
   options: ScopeTransactionOptions = {},
 ): Promise<T> {
+  const own = ownTransactionOptions('withCrossScope', options);
   const role = scope.maintenanceRole;
   if (role === null) {
     throw new CrossScopeRefusedError(
@@ -72,45 +75,49 @@ export async function withCrossScope<
   const frames = (SCOPE_FRAMES.getStore() ?? []).filter((frame) => frame.active);
   if (frames.length > 0) {
     throw new ScopeConflictError(
-      `withCrossScope inside the work ${frames.map((frame) => `${frame.setting}=${frame.value ?? '*'}`).join(', ')}: cross-scope access does not nest`,
+      `withCrossScope inside the work of ${frames.map((frame) => (frame.value === null ? `cross-scope access (${frame.setting})` : frame.setting)).join(', ')}: cross-scope access does not nest`,
     );
   }
-  const localSettings = settingsWith('withCrossScope', scope, options, scope.reasonSetting, reason);
-  const frame: ScopeFrame = { pool: db.$client, setting: scope.setting, value: null, active: true };
-  try {
-    return await SCOPE_FRAMES.run([frame], () =>
-      transactionKeepingFailure<T, Db, Tx>(
-        db,
-        async (tx, client) => {
-          const { rows } = await client.query<{ role: string; context: string | null }>(
-            'SELECT current_user::text AS role, current_setting($1, true) AS context',
-            [scope.setting],
+  const localSettings = settingsWith('withCrossScope', scope, own, scope.reasonSetting, reason);
+  const frame: ScopeFrame = {
+    pool: db.$client,
+    setting: scope.setting,
+    value: null,
+    active: false,
+    returned: false,
+  };
+  return SCOPE_FRAMES.run([frame], () =>
+    transactionKeepingFailure<T, Db, Tx>(
+      db,
+      async (tx, client) => {
+        const { rows } = await client.query<{ role: string; context: string | null }>(
+          'SELECT current_user::text AS role, current_setting($1, true) AS context',
+          [scope.setting],
+        );
+        if (rows[0]?.role !== role) {
+          throw new CrossScopeRefusedError(
+            `withCrossScope: the session is under the role "${rows[0]?.role ?? '?'}", but cross-scope access is only under "${role}"`,
           );
-          if (rows[0]?.role !== role) {
-            throw new CrossScopeRefusedError(
-              `withCrossScope: the session is under the role "${rows[0]?.role ?? '?'}", but cross-scope access is only under "${role}"`,
-            );
-          }
-          if ((rows[0]?.context ?? '') !== '') {
-            throw new CrossScopeRefusedError(
-              `withCrossScope: the context ${scope.setting} is already set in the session — a session SET was not removed`,
-            );
-          }
-          return fencedWork(
+        }
+        if ((rows[0]?.context ?? '') !== '') {
+          throw new CrossScopeRefusedError(
+            `withCrossScope: the context ${scope.setting} is already set in the session — a session SET was not removed`,
+          );
+        }
+        return duringWork(frame, () =>
+          fencedWork(
             client,
             () => work(tx, client),
-            (query) => assertContextKept(query, scope, { value: null, reason }),
-          );
-        },
-        {
-          ...options,
-          ...sessionReset('withCrossScope', options),
-          localSettings,
-          resetAppSettings: scopeAppSettings(scope, options),
-        },
-      ),
-    );
-  } finally {
-    frame.active = false;
-  }
+            (query) => assertContextKept(query, scope, { value: null, reason }, true),
+          ),
+        );
+      },
+      {
+        ...own,
+        ...sessionReset('withCrossScope', own),
+        localSettings,
+        resetAppSettings: scopeAppSettings(scope, own),
+      },
+    ),
+  );
 }

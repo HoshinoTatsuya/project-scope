@@ -16,14 +16,18 @@ import { textArrayLiteral } from './text-array-literal';
  * programs) removes isolation with one `SET ROLE` or
  * `COPY … FROM PROGRAM`; CREATEROLE on Postgres below 16 grants membership in
  * any role without superuser rights; EXECUTE on functions that read server files
- * (`SERVER_FILE_FUNCTIONS`) reads table files.
+ * (`SERVER_FILE_FUNCTIONS`) reads table files; SELECT on `pg_statistic` (`pg_read_all_data` has it) reads values of the
+ * rows of all scopes from the planner statistics.
  *
  * BOTH roles are checked — `current_user` and `session_user`: a login under one role
  * with `ALTER ROLE login SET role = application` gives a session where queries go under
  * the application role, and `SET ROLE NONE` returns to the login role with all its
  * attributes.
  *
- * The query runs on a connection OUTSIDE a transaction: a scope context set there is
+ * The cross-scope access role is judged too, though the session is not under it: with superuser rights or BYPASSRLS
+ * its own policy means nothing, and `withScope` on its pool sees all scopes.
+ *
+ * The query runs in a transaction of the check itself, which sets neither parameter: a scope context seen there is
  * a session SET or `ALTER ROLE/DATABASE … SET`, and then a query "without
  * context" sees the scope.
  */
@@ -48,6 +52,9 @@ export async function roleProblems(
                                   WHERE x.oid IN (${reachableRolesSql('(VALUES (r.oid))')})
                                     AND has_function_privilege(x.oid, p.oid, 'EXECUTE'))
                    ORDER BY 1) AS file_functions,
+            EXISTS (SELECT 1 FROM pg_roles x
+                     WHERE x.oid IN (${reachableRolesSql('(VALUES (r.oid))')})
+                       AND has_table_privilege(x.oid, 'pg_catalog.pg_statistic', 'SELECT')) AS statistic,
             (SELECT m.oid IN (${reachableRolesSql('(VALUES (r.oid))')}) FROM pg_roles m WHERE m.rolname = $1) AS maintenance,
             current_setting($2, true) AS context, current_setting($5, true) AS reason
        FROM pg_roles r WHERE r.rolname IN (current_user, session_user)`,
@@ -66,56 +73,78 @@ export async function roleProblems(
     ];
   }
   const problems: ScopeProblem[] = [];
-  const add = (code: ScopeProblem['code'], detail: string): void => {
-    problems.push({ code, table: null, detail });
+  const add = (code: ScopeProblem['code'], detail: string, role?: string): void => {
+    problems.push({ code, table: null, detail, ...(role === undefined ? {} : { role }) });
   };
   for (const facts of rows) {
+    const about = (code: ScopeProblem['code'], detail: string): void => add(code, detail, facts.role);
     const who =
       facts.current === true
         ? `the role "${facts.role}"`
         : `the login role "${facts.role}" (session_user; SET ROLE NONE returns to it)`;
     if (facts.superuser !== false) {
-      add(SCOPE_PROBLEM.superuser, `${who} is a superuser: RLS does not apply to it`);
+      about(SCOPE_PROBLEM.superuser, `${who} is a superuser: RLS does not apply to it`);
     }
     if (facts.bypass !== false) {
-      add(SCOPE_PROBLEM.bypassRls, `${who} with BYPASSRLS`);
+      about(SCOPE_PROBLEM.bypassRls, `${who} with BYPASSRLS`);
     }
     // pg_has_role answers "yes" to any role for a superuser: memberships are noise next to the main reason.
     const memberships = facts.superuser === false;
     if (memberships && !Array.isArray(facts.escalations)) {
-      add(SCOPE_PROBLEM.undetermined, `${who}: role memberships were not read`);
+      about(SCOPE_PROBLEM.undetermined, `${who}: role memberships were not read`);
     } else if (memberships && facts.escalations.length > 0) {
-      add(
+      about(
         SCOPE_PROBLEM.escalation,
         `${who} is a member of ${facts.escalations.join(', ')} (superuser rights, BYPASSRLS, REPLICATION, CREATEROLE below Postgres 16 or access to server files and programs): isolation is removed with one command`,
       );
     }
     if (memberships && facts.createrole !== false) {
-      add(
+      about(
         SCOPE_PROBLEM.escalation,
         `${who} with CREATEROLE on Postgres below 16: grants itself membership in any role without superuser rights (including the cross-scope access role)`,
       );
     }
     if (memberships && facts.replication !== false) {
-      add(
+      about(
         SCOPE_PROBLEM.escalation,
         `${who} with REPLICATION: a logical decoding slot hands out the rows of all scopes`,
       );
     }
     if (memberships && !Array.isArray(facts.file_functions)) {
-      add(SCOPE_PROBLEM.undetermined, `${who}: the privileges on file reading functions were not read`);
+      about(SCOPE_PROBLEM.undetermined, `${who}: the privileges on file reading functions were not read`);
     } else if (memberships && facts.file_functions.length > 0) {
-      add(
+      about(
         SCOPE_PROBLEM.escalation,
         `${who} can execute ${facts.file_functions.join(', ')}: reading server files (including table files) past RLS`,
       );
     }
+    if (memberships && facts.statistic !== false) {
+      about(
+        SCOPE_PROBLEM.escalation,
+        `${who} can read pg_statistic (SELECT on it or membership in pg_read_all_data): it holds the most common values and the histogram bounds of every column, of all scopes; pg_stats hides them, the catalog does not`,
+      );
+    }
     if (memberships && scope.maintenanceRole !== null && facts.role === scope.maintenanceRole) {
-      add(SCOPE_PROBLEM.maintenanceRole, `${who} is the cross-scope access role`);
+      about(SCOPE_PROBLEM.maintenanceRole, `${who} is the cross-scope access role`);
     } else if (memberships && facts.maintenance === true) {
-      add(
+      about(
         SCOPE_PROBLEM.memberOfMaintenanceRole,
         `${who} is a member of the cross-scope access role "${scope.maintenanceRole}"`,
+      );
+    }
+  }
+  if (scope.maintenanceRole !== null && !rows.some((facts) => facts.role === scope.maintenanceRole)) {
+    const [role] = await factRows<{ superuser: boolean; bypass: boolean }>(
+      session,
+      'SELECT r.rolsuper AS superuser, r.rolbypassrls AS bypass FROM pg_roles r WHERE r.rolname = $1',
+      [scope.maintenanceRole],
+      'q.superuser',
+    );
+    if (role !== undefined && (role.superuser !== false || role.bypass !== false)) {
+      add(
+        role.superuser !== false ? SCOPE_PROBLEM.superuser : SCOPE_PROBLEM.bypassRls,
+        `the cross-scope access role "${scope.maintenanceRole}" ${role.superuser !== false ? 'is a superuser' : 'has BYPASSRLS'}: the policies do not apply to it, and withScope on its pool sees all scopes — ALTER ROLE … NOSUPERUSER NOBYPASSRLS`,
+        scope.maintenanceRole,
       );
     }
   }

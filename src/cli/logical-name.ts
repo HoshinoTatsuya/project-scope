@@ -4,7 +4,7 @@
  * for "could not determine", `role:<name>` for role findings.
  */
 export function logicalName(
-  problem: { readonly code: string; readonly table: string | null },
+  problem: { readonly code: string; readonly table: string | null; readonly role?: string },
   currentUser: string | null,
 ): string {
   if (problem.table !== null) {
@@ -13,12 +13,18 @@ export function logicalName(
     return relation.includes('.') ? relation : `public.${relation}`;
   }
   if (
-    ['security-definer', 'routine-sets-scope', 'leakproof-function', 'user-mapping'].includes(problem.code)
+    [
+      'security-definer',
+      'trigger-in-cascade',
+      'routine-sets-scope',
+      'leakproof-function',
+      'user-mapping',
+    ].includes(problem.code)
   ) {
     return 'database';
   }
   if (problem.code === 'undetermined') {
     return 'session';
   }
-  return `role:${currentUser ?? 'session'}`;
+  return `role:${problem.role ?? currentUser ?? 'session'}`;
 }

@@ -10,7 +10,8 @@ export interface ProjectScopeOptions<C extends ScopeColumnType = ScopeColumnType
   readonly column: string;
   readonly columnType: C;
   /**
-   * The scope tables: `name` (the public schema) or `schema.name`, lower case.
+   * The scope tables: `name` (the public schema) or `schema.name`, spelled as in the
+   * catalog: case counts (a mixed-case name is written here without quotes).
    * An empty list is a refusal: "nothing to protect" is indistinguishable from a forgotten setting.
    */
   readonly tables: readonly string[];

@@ -32,6 +32,10 @@ const check = (migrations: string[], options: MigrationScopeOptions = {}, scope:
  * removed or bypassed. The gate reads text — a line of defence against mistakes, not against
  * intent; but each of these forms is also written by mistake.
  */
+/** A query whose result is kept reads zero rows of a forced table without a context. */
+const silent = (file: string, what: string): string =>
+  `${file}: ${what} reads items after FORCE ROW LEVEL SECURITY — run by a role subject to the policies and without a scope context it reads zero rows and reports no error; run it under a role that bypasses RLS or with the context of each scope, check the row counts, and add the file to dataMigrations with a reason`;
+
 describe('migrationScopeViolations: protection bypasses', () => {
   it('control: the protection from the package (with the cross-scope access policy and the TRUNCATE revocation) is clean', () => {
     expect(check([])).toEqual([]);
@@ -77,27 +81,31 @@ describe('migrationScopeViolations: protection bypasses', () => {
   it('a reference hidden in a WITH CHECK literal — the policy is not the right one (the whole text is compared)', () => {
     const hidden = `DROP POLICY scope_app_project_id ON items; CREATE POLICY scope_app_project_id ON items AS PERMISSIVE FOR ALL TO PUBLIC USING (true) WITH CHECK (true OR $x$using (${PREDICATE}) with check (${PREDICATE})$x$ <> '');`;
     expect(check([hidden])).toEqual([
-      '0001_m.sql: the policy scope_app_project_id on items is not the right one: the expression is not the one the package builds (USING and WITH CHECK)',
-      '0001_m.sql: items — the scope protection is removed: no policy scope_app_project_id',
+      '0001_m.sql: items — the scope protection is removed: no policy scope_app_project_id of the right form (the expression is not the one the package builds (USING and WITH CHECK))',
       'items is in the scope list, but by the end of the migrations the protection is not complete',
+      '0001_m.sql: the policy scope_app_project_id on items is not the right one: the expression is not the one the package builds (USING and WITH CHECK); replace it by the output of scopePolicySql',
     ]);
     // An extra condition before the reference in USING: the tail "using (reference) with check (reference)" does not match.
     const prefixed = `DROP POLICY scope_app_project_id ON items; CREATE POLICY scope_app_project_id ON items USING (true OR ${PREDICATE}) WITH CHECK (${PREDICATE});`;
-    expect(check([prefixed])[0]).toBe(
-      '0001_m.sql: the policy scope_app_project_id on items is not the right one: the expression is not the one the package builds (USING and WITH CHECK)',
+    expect(check([prefixed]).at(-1)).toBe(
+      '0001_m.sql: the policy scope_app_project_id on items is not the right one: the expression is not the one the package builds (USING and WITH CHECK); replace it by the output of scopePolicySql',
     );
   });
 
   it('SELECT … INTO is a new table that the parser did not understand: in notScoped with a reason or a violation', () => {
     expect(check(['SELECT * INTO items_copy FROM items;'])).toEqual([
+      silent('0001_m.sql', 'SELECT'),
       '0001_m.sql: SELECT … INTO items_copy is not parsed (a new table from a query) — whether it has the column project_id cannot be determined; add the table to the scope list or to notScoped with a reason',
     ]);
-    expect(check(['SELECT * INTO items_copy FROM items;'], { notScoped: { items_copy: REASON } })).toEqual(
-      [],
-    );
+    expect(
+      check(['SELECT * INTO items_copy FROM items;'], {
+        notScoped: { items_copy: REASON },
+        dataMigrations: { '0001_m.sql': REASON },
+      }),
+    ).toEqual([]);
     expect(
       check([
-        'SELECT * INTO TEMP scratch FROM items;',
+        'SELECT 1 AS one INTO TEMP scratch;',
         'WITH x AS (SELECT 1) INSERT INTO items (body) SELECT 1 FROM x;',
       ]),
     ).toEqual([]);
@@ -105,14 +113,27 @@ describe('migrationScopeViolations: protection bypasses', () => {
 
   it('a materialized view over scope data is a violation; notScoped or removed later is clean', () => {
     const matview = 'CREATE MATERIALIZED VIEW items_mv AS SELECT * FROM items;';
+    const run = { dataMigrations: { '0001_m.sql': REASON } };
     expect(check([matview])).toEqual([
+      silent('0001_m.sql', 'CREATE MATERIALIZED VIEW'),
       '0001_m.sql: the materialized view items_mv over scope data — it has no RLS, REFRESH stores the rows visible to whoever refreshed it, for everyone',
     ]);
-    expect(check([matview], { notScoped: { items_mv: REASON } })).toEqual([]);
-    expect(check([matview, 'DROP MATERIALIZED VIEW items_mv;'])).toEqual([]);
+    expect(check([matview], { ...run, notScoped: { items_mv: REASON } })).toEqual([]);
+    expect(check([matview, 'DROP MATERIALIZED VIEW items_mv;'], run)).toEqual([]);
     expect(
       check(['CREATE TABLE plain (id int); CREATE MATERIALIZED VIEW plain_mv AS SELECT * FROM plain;']),
     ).toEqual([]);
+    // pg_dump creates it empty and fills it by REFRESH.
+    const empty = `${matview.replace(';', '')} WITH NO DATA;`;
+    expect(check([empty], { notScoped: { items_mv: REASON } })).toEqual([]);
+    expect(
+      check([empty, 'REFRESH MATERIALIZED VIEW CONCURRENTLY items_mv;'], { notScoped: { items_mv: REASON } }),
+    ).toEqual([
+      silent('0002_m.sql', 'REFRESH of items_mv').replace(
+        'it reads zero rows',
+        'it stores zero rows of them',
+      ),
+    ]);
   });
 
   it('a view without security_invoker is a violation; with it (in any notation) or fixed by ALTER VIEW it is clean; a chain is judged', () => {
@@ -179,14 +200,14 @@ describe('migrationScopeViolations: protection bypasses', () => {
   it('the scope column with a Unicode name U&"…" is recognised (the server expands it to project_id)', () => {
     expect(check(['CREATE TABLE leak (id int, U&"proj\\0065ct_id" uuid);'])).toEqual([
       '0001_m.sql: leak gets the column project_id, but the migration does not enable ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY, policy scope_app_project_id',
-      'leak: the column project_id exists, but the table is not in the scope list',
+      'leak: the column project_id exists, but the table is not in the scope list; add it, or, for a table that is read before the scope is known (memberships of a user), name the column otherwise',
     ]);
   });
 
   it('SET SCHEMA moves a table away from the listed name — a violation; CREATE TABLE IF NOT EXISTS of an existing one does not reset its protection', () => {
     expect(check(['CREATE SCHEMA archive;', 'ALTER TABLE items SET SCHEMA archive;'])).toEqual([
       'items is in the scope list, but the migrations do not create it',
-      'archive.items: the column project_id exists, but the table is not in the scope list',
+      'archive.items: the column project_id exists, but the table is not in the scope list; add it, or, for a table that is read before the scope is known (memberships of a user), name the column otherwise',
     ]);
     expect(
       check([
@@ -212,7 +233,7 @@ describe('migrationScopeViolations: protection bypasses', () => {
       ]),
     ).toEqual([]);
     expect(check(['GRANT app_maintenance TO app;'])).toEqual([
-      '0001_m.sql: GRANT app_maintenance — membership in the cross-scope access role or in a server file access role removes isolation with one command',
+      '0001_m.sql: GRANT app_maintenance — membership in the cross-scope access role, in a server file access role or in pg_read_all_data (it reads pg_statistic, with values of all scopes) removes isolation with one command',
     ]);
     expect(check(['GRANT pg_execute_server_program, reports TO app;'])).toHaveLength(1);
     expect(check(['GRANT SELECT ON items TO app_maintenance; GRANT reports TO app;'])).toEqual([]);
@@ -225,7 +246,7 @@ describe('migrationScopeViolations: protection bypasses', () => {
         'CREATE FUNCTION all_items() RETURNS SETOF items LANGUAGE sql SECURITY DEFINER AS $$ SELECT * FROM items $$;',
       ]),
     ).toEqual([
-      '0001_m.sql: a SECURITY DEFINER function over a scope table — it runs with the rights of the owner, who does not pass the policies',
+      '0001_m.sql: a SECURITY DEFINER function over a scope table (all_items) — it runs with the rights of its owner: the policies are applied to the owner, not to the caller, and an owner that bypasses them opens the rows of all scopes',
     ]);
     expect(
       check([
@@ -297,7 +318,7 @@ describe('migrationScopeViolations: protection bypasses', () => {
     const plain = 'CREATE TABLE plain (id int, owner_id uuid);';
     expect(check([plain, 'ALTER TABLE plain RENAME COLUMN owner_id TO project_id;'])).toEqual([
       '0002_m.sql: plain gets the column project_id, but the migration does not enable ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY, policy scope_app_project_id',
-      'plain: the column project_id exists, but the table is not in the scope list',
+      'plain: the column project_id exists, but the table is not in the scope list; add it, or, for a table that is read before the scope is known (memberships of a user), name the column otherwise',
     ]);
   });
 
@@ -426,6 +447,7 @@ describe('migrationScopeViolations: protection bypasses', () => {
     ).toEqual([]);
     expect(check(['SELECT * INTO copy FROM items;'], { notScoped: { copy: 'short one' } })).toEqual([
       'allowance copy: the reason is shorter than 20 characters — explain why',
+      silent('0001_m.sql', 'SELECT'),
     ]);
   });
 });

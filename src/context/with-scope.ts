@@ -1,6 +1,8 @@
 import {
+  CLIENT_MISUSE,
   NESTED_TRANSACTION,
   type PoolDatabase,
+  TransactionClientMisuseError,
   type TransactionHandle,
   type TransactionOf,
   transactionKeepingFailure,
@@ -14,7 +16,9 @@ import type { ScopeFrame } from '../types/scope-frame.type';
 import type { ScopeId } from '../types/scope-id.type';
 import type { ScopeTransactionOptions } from '../types/scope-transaction-options.type';
 import { assertContextKept } from './assert-context-kept';
+import { duringWork } from './during-work';
 import { fencedWork } from './fenced-work';
+import { ownTransactionOptions } from './own-transaction-options';
 import { scopeAppSettings } from './scope-app-settings';
 import { SCOPE_FRAMES } from './scope-frames';
 import { scopeIdText } from './scope-id-text';
@@ -39,7 +43,8 @@ import { settingsWith } from './settings-with';
  * By the end of the work (before COMMIT) the context must stay the same, and a cross-scope
  * access reason must not exist (`assertContextKept`); the session values of both
  * parameters are reset by pg-runtime (`scopeAppSettings`). Queries deferred by the
- * work after it returned are refused (`fencedWork`). After the transaction
+ * work after it returned are refused (`fencedWork`), and deferred constraint triggers fire then, under the scope of the
+ * work. After the transaction
  * the connection is cleaned entirely (the pg-runtime `resetSession`: temporary tables,
  * WITH HOLD cursors, session parameters) — except under a transaction-mode pooler, where
  * there is nothing to clean and it is not possible (see `sessionReset`).
@@ -60,7 +65,9 @@ export async function withScope<
   work: (tx: Tx, client: PoolClient) => Promise<T>,
   options: ScopeTransactionOptions = {},
 ): Promise<T> {
+  const own = ownTransactionOptions('withScope', options);
   const value = scopeIdText(scope, scopeId);
+  const expected = { value, reason: null };
   const pool = db.$client;
   const frames = (SCOPE_FRAMES.getStore() ?? []).filter((frame) => frame.active);
   const conflicting = frames.find(
@@ -73,12 +80,6 @@ export async function withScope<
         : `withScope(${scope.setting}) with another value inside the work ${conflicting.setting}: one call chain — one scope`,
     );
   }
-  const checked = (tx: Tx, client: PoolClient): Promise<T> =>
-    fencedWork(
-      client,
-      () => work(tx, client),
-      (query) => assertContextKept(query, scope, { value, reason: null }),
-    );
   const outer = frames.find((frame) => frame.pool === pool);
   if (outer !== undefined) {
     if (outer.setting !== scope.setting) {
@@ -86,29 +87,49 @@ export async function withScope<
         `withScope(${scope.setting}) inside a transaction of the scope ${outer.setting} on the same pool: two scopes in one transaction`,
       );
     }
+    if (outer.returned) {
+      // Started by the outer work and not awaited: deferred triggers may be running, COMMIT is next.
+      throw new TransactionClientMisuseError(CLIENT_MISUSE.afterEnd);
+    }
     // The same scope on the same pool: the value is already set in the outer transaction.
     // The ban on changing the role and the scope parameters applies here too: `set_config(…, true)`
     // of a savepoint survives RELEASE, and a role changed by a nested work
     // would stay until the end of the outer one. Right now pg-runtime also rejects localSettings under a savepoint,
     // but the ban of this function must not rest on it.
-    settingsWith('withScope', scope, options, scope.setting, value);
-    return transactionKeepingFailure<T, Db, Tx>(db, checked, {
-      ...options,
+    settingsWith('withScope', scope, own, scope.setting, value);
+    // No fence here (see `fencedWork`): pg-runtime itself refuses queries that outlive a nested work.
+    const nested = async (tx: Tx, client: PoolClient): Promise<T> => {
+      const result = await work(tx, client);
+      await assertContextKept(client.query.bind(client) as PoolClient['query'], scope, expected, false);
+      return result;
+    };
+    return transactionKeepingFailure<T, Db, Tx>(db, nested, {
+      ...own,
       nested: NESTED_TRANSACTION.savepoint,
     });
   }
-  const localSettings = settingsWith('withScope', scope, options, scope.setting, value);
-  const frame: ScopeFrame = { pool, setting: scope.setting, value, active: true };
-  try {
-    return await SCOPE_FRAMES.run([...frames, frame], () =>
-      transactionKeepingFailure<T, Db, Tx>(db, checked, {
-        ...options,
-        ...sessionReset('withScope', options),
+  const localSettings = settingsWith('withScope', scope, own, scope.setting, value);
+  const frame: ScopeFrame = { pool, setting: scope.setting, value, active: false, returned: false };
+  return SCOPE_FRAMES.run([...frames, frame], () =>
+    transactionKeepingFailure<T, Db, Tx>(
+      db,
+      (tx, client) =>
+        duringWork(frame, () =>
+          fencedWork(
+            client,
+            () => work(tx, client),
+            (query) => {
+              frame.returned = true;
+              return assertContextKept(query, scope, expected, true);
+            },
+          ),
+        ),
+      {
+        ...own,
+        ...sessionReset('withScope', own),
         localSettings,
-        resetAppSettings: scopeAppSettings(scope, options),
-      }),
-    );
-  } finally {
-    frame.active = false;
-  }
+        resetAppSettings: scopeAppSettings(scope, own),
+      },
+    ),
+  );
 }

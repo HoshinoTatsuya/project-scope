@@ -92,6 +92,13 @@ describe('cli-kit', () => {
         { urlEnv: 'SOCKET_URL' },
       ).display,
     ).toEqual({ host: '/var/run/postgresql', port: 5432, database: 'app', user: 'me', source: 'SOCKET_URL' });
+    // A user without a host: the driver takes the host from the query; without it there is none to take.
+    const cloud = `postgres://app:p@/x?host=/cloudsql/proj:reg:inst`;
+    expect(connectionFromEnv({ DATABASE_URL: cloud }, {})).toMatchObject({
+      connectionString: cloud,
+      display: { host: '/cloudsql/proj:reg:inst', database: 'x', user: 'app' },
+    });
+    expect(fails({ DATABASE_URL: `postgres://app:${TOKEN}@/x` })).toMatch(/has no host after the "@"/);
     expect(connectionFromEnv({ PGHOST: 'db', PGDATABASE: 'app' }, { pgEnv: true })).toEqual({
       connectionString: undefined,
       display: { host: 'db', port: 5432, database: 'app', user: null, source: 'pg-env' },
@@ -162,6 +169,28 @@ describe('cli-kit', () => {
     expect(classifyConnectError(new Error('Connection terminated due to connection timeout')).reason).toBe(
       'timeout',
     );
+    const missingPassword = classifyConnectError(
+      new Error('SASL: SCRAM-SERVER-FIRST-MESSAGE: client password must be a non-empty string'),
+    );
+    expect([missingPassword.reason, missingPassword.retryable]).toEqual(['auth', false]);
+    expect([of({ code: '42501' }).reason, of({ code: '42501' }).retryable]).toEqual(['auth', false]);
+    for (const code of [
+      'CERT_NOT_YET_VALID',
+      'CERT_REVOKED',
+      'UNABLE_TO_GET_ISSUER_CERT',
+      'HOSTNAME_MISMATCH',
+      'EPROTO',
+      'ERR_SSL_TLSV13_ALERT_CERTIFICATE_REQUIRED',
+      'ERR_TLS_INVALID_PROTOCOL_VERSION',
+    ]) {
+      expect([code, of({ code }).reason, of({ code }).retryable]).toEqual([code, 'tls', false]);
+    }
+    // A certificate file that is not there, and a Unix socket the server has not created yet.
+    expect([
+      of({ code: 'ENOENT', syscall: 'open' }).retryable,
+      of({ code: 'ENOENT', syscall: 'connect' }).retryable,
+      of({ code: 'ERR_SOCKET_BAD_PORT' }).retryable,
+    ]).toEqual([false, true, false]);
     expect([of({ code: '57P03' }).retryable, of({ code: '53300' }).retryable, of({}).retryable]).toEqual([
       true,
       true,

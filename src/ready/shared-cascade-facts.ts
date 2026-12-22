@@ -1,36 +1,50 @@
 import type { ScopeCatalogSession } from '../types/scope-catalog-session.type';
 import type { SharedCascadeFacts } from '../types/shared-cascade-facts.type';
-import { factRows } from './fact-rows';
-import { reachableRolesSql } from './reachable-roles-sql';
-import { textArrayLiteral } from './text-array-literal';
+import { changeEdges } from './change-edges';
+import { changeRights } from './change-rights';
+import { edgesByTarget } from './edges-by-target';
+import { mayChange } from './may-change';
+import { relationNames } from './relation-names';
+import { sharedCascades } from './shared-cascades';
 
 /**
- * Foreign keys from the relations `oids` to SHARED tables (outside `oids`) with a cascade
- * (`CASCADE`, `SET NULL`, `SET DEFAULT`), when a role the session can switch
- * to may delete or change a row of the shared table: from the work of scope A
- * such a deletion changes the rows of all scopes, and the cascade goes past RLS.
+ * Shared tables, views over them and partitioned roots (outside `oids`) from which a foreign key action reaches the
+ * relations `oids` (`sharedCascades`), when a role whose rights the session can use may start it. For UPDATE the right
+ * has to cover a column the key references: with `GRANT UPDATE (title)` the key does not change. (A BEFORE trigger of
+ * the shared table that rewrites the key itself is not looked into.)
  */
 export async function sharedCascadeFacts(
   session: ScopeCatalogSession,
   oids: readonly string[],
 ): Promise<SharedCascadeFacts[]> {
-  const rows = await factRows<SharedCascadeFacts>(
+  const cascades = sharedCascades(edgesByTarget(await changeEdges(session)), oids);
+  if (cascades.length === 0) {
+    return [];
+  }
+  const rights = await changeRights(
     session,
-    `WITH reachable AS (${reachableRolesSql()})
-     SELECT con.conname::text AS name, con.conrelid::regclass::text AS child, con.confrelid::regclass::text AS parent,
-            ARRAY(SELECT a FROM unnest(ARRAY[
-                    CASE WHEN con.confdeltype IN ('c', 'n', 'd') AND EXISTS (
-                           SELECT 1 FROM reachable x WHERE has_table_privilege(x.oid, con.confrelid, 'DELETE'))
-                         THEN 'ON DELETE' END,
-                    CASE WHEN con.confupdtype IN ('c', 'n', 'd') AND EXISTS (
-                           SELECT 1 FROM reachable x WHERE has_table_privilege(x.oid, con.confrelid, 'UPDATE')
-                              OR has_any_column_privilege(x.oid, con.confrelid, 'UPDATE'))
-                         THEN 'ON UPDATE' END]) AS a WHERE a IS NOT NULL) AS actions
-       FROM pg_constraint con
-      WHERE con.contype = 'f' AND con.conparentid = 0
-        AND con.conrelid = ANY($1::oid[]) AND NOT (con.confrelid = ANY($1::oid[]))`,
-    [textArrayLiteral(oids)],
-    'q.child, q.name',
+    cascades.map((cascade) => cascade.relation),
+    [],
   );
-  return rows.filter((row) => row.actions.length > 0);
+  const started = cascades.filter((cascade) => mayChange(rights, 'session', cascade));
+  const names = await relationNames(
+    session,
+    started.flatMap((cascade) => cascade.path),
+  );
+  const display = (oid: string): string => names.get(oid) ?? oid;
+  const facts = new Map<string, SharedCascadeFacts>();
+  for (const cascade of started) {
+    const chain = cascade.path.map(display).join(' → ');
+    const name = cascade.key?.name ?? '';
+    const id = JSON.stringify([name, chain]);
+    const actions = [...new Set([...(facts.get(id)?.actions ?? []), cascade.event])].sort();
+    facts.set(id, {
+      name,
+      child: display(cascade.path[cascade.path.length - 1] ?? ''),
+      parent: display(cascade.relation),
+      chain,
+      actions,
+    });
+  }
+  return [...facts.values()].sort((a, b) => (a.chain < b.chain ? -1 : a.chain > b.chain ? 1 : 0));
 }

@@ -97,7 +97,14 @@ export function checkSarif(state: CheckRunState, toolVersion: string): Record<st
                 : {
                     physicalLocation: {
                       artifactLocation: artifact,
-                      region: { startLine: configLine(state.configText, problem, listed) },
+                      region: {
+                        startLine: configLine(
+                          state.configText,
+                          problem,
+                          listed,
+                          state.scope?.maintenanceRole ?? null,
+                        ),
+                      },
                     },
                   }),
               logicalLocations: [

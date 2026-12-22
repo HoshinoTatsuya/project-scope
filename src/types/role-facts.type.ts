@@ -13,6 +13,8 @@ export interface RoleFacts {
   escalations: string[];
   /** Functions that read server files which the role (through any role available to it) can execute. */
   file_functions: string[];
+  /** The role can read `pg_statistic`: values of the rows of all scopes. */
+  statistic: boolean;
   maintenance: boolean | null;
   context: string | null;
   /** The cross-scope access reason outside a transaction (a session SET, ALTER ROLE/DATABASE … SET). */

@@ -1,6 +1,6 @@
 {
   "name": "@hoshinotatsuya/project-scope",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "description": "Data isolation by scope (project, tenant, organization) on PostgreSQL row-level security as a second line of defence behind WHERE: migration policies that fail closed without a context, transaction-only context, a readiness check of the catalog over any driver or as a CLI with JSON and SARIF output, and a coverage gate for schema and migrations.",
   "keywords": [
     "postgres",
@@ -130,7 +130,7 @@
     "test:consumers": "scripts/consumer-matrix.sh",
     "prepublishOnly": "pnpm run typecheck && pnpm run test && pnpm run test:replica && pnpm run test:pgbouncer && pnpm run test:consumers && pnpm run build",
     "test:replica": "scripts/with-replica.sh jest-groups --out .jest-replica-report.json -- node_modules/.bin/jest --config jest.replica.config.js && jest-assert-no-skipped .jest-replica-report.json",
-    "test:pgbouncer": "scripts/with-pgbouncer.sh jest-groups --out .jest-pgbouncer-report.json -- node_modules/.bin/jest --config jest.pgbouncer.config.js && jest-assert-no-skipped .jest-pgbouncer-report.json"
+    "test:pgbouncer": "scripts/with-pgbouncer.sh jest-groups --out .jest-pgbouncer-report.json -- node_modules/.bin/jest --config jest.pgbouncer.config.js && jest-assert-no-skipped .jest-pgbouncer-report.json && PG_POOLER_POOL_SIZE=4 scripts/with-pgbouncer.sh jest-groups --out .jest-pgbouncer-report.json -- node_modules/.bin/jest --config jest.pgbouncer.config.js && jest-assert-no-skipped .jest-pgbouncer-report.json"
   },
   "publishConfig": {
     "access": "public",

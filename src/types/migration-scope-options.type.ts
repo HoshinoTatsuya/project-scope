@@ -6,16 +6,21 @@ export interface MigrationScopeOptions {
    */
   readonly adoptedLater?: Readonly<Record<string, string>>;
   /**
-   * Tables whose CREATE TABLE the parser did not understand (`AS SELECT`, `LIKE`, `OF type`),
-   * and that have no scope column. Without an entry such a CREATE is a violation:
-   * "did not parse" does not mean "no protection needed".
+   * Objects judged by hand, name → reason:
+   * - tables whose CREATE TABLE the parser did not understand (`AS SELECT`, `LIKE`, `OF type`, `SELECT … INTO`) and
+   *   that have no scope column: "did not parse" does not mean "no protection needed";
+   * - views, materialized views and foreign tables over scope data (read only by the cross-scope access role, say);
+   * - `SECURITY DEFINER` routines, by the name without arguments (an owner that passes the policies; dynamic SQL
+   *   that does not touch scope data).
+   * It does not cover a table with the scope column outside the scope list. `v` and `public.v` are one name.
    */
   readonly notScoped?: Readonly<Record<string, string>>;
   /**
    * Migration files (by name) that change or read the rows of a scope table after its FORCE ROW LEVEL
-   * SECURITY: an `UPDATE`, `DELETE` or `MERGE` on it, or an `INSERT` that reads it. Run by a role that is
-   * subject to the policies and without a scope context, such a statement changes or reads zero rows and
-   * reports no error. The reason says how the file runs instead (a role with BYPASSRLS, the context set per
+   * SECURITY: an `UPDATE`, `DELETE` or `MERGE` on it, and whatever keeps the result of reading it, directly or through
+   * a view (a change of another table, `CREATE TABLE … AS`, `SELECT … INTO`, `CREATE` or `REFRESH MATERIALIZED VIEW`,
+   * `COPY … TO`, `setval`). Run by a role that is subject to the policies and without a scope context, such a statement
+   * changes or reads zero rows and reports no error. The reason says how the file runs instead (a role with BYPASSRLS, the context set per
    * scope). An entry that was not needed is a violation.
    */
   readonly dataMigrations?: Readonly<Record<string, string>>;

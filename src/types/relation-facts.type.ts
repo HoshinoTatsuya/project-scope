@@ -25,6 +25,8 @@ export interface RelationFacts {
   deterministic: boolean | null;
   /** The value of `security_invoker` from the view parameters ('' means not set). */
   invoker: string;
+  /** The relations in the query of the view or the materialized view (oids); empty for the others. */
+  reads: string[];
   /** The TRUNCATE privilege of a role the session can switch to. */
   truncate: boolean;
   /** At least one data privilege (tables or columns) of a role the session can switch to. */

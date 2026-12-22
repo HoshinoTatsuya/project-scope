@@ -1,6 +1,11 @@
+import { SCOPE_COLUMN_TYPE } from '../constants/scope-column-type.constant';
+import { scopePolicySql } from '../policy/scope-policy-sql';
+import { defineProjectScope } from '../scope/define-project-scope';
 import { describeDb } from '../testing/describe-db';
 import { createScopeTestDatabase } from '../testing/scope-test-database';
 import type { ScopeTestDatabase } from '../testing/scope-test-database.type';
+import { generatedConstraintName } from './generated-constraint-name';
+import { migrationScopeViolations } from './migration-scope-violations';
 import { splitSqlStatements } from './split-sql-statements';
 
 /**
@@ -77,6 +82,152 @@ describeDb(
               (SELECT relkind::text FROM pg_class WHERE oid = to_regclass('oracle_view')) AS view_kind`,
       );
       expect(rows[0]).toEqual({ p1_dropped: true, detached_kept: true, view_kind: 'v' });
+    });
+
+    it('the lexer: CR ends a comment, letters above ASCII, a non-ASCII dollar tag, the database in a name, SET SCHEMA', async () => {
+      const name = (await run('SELECT current_database() AS name')).rows[0]?.name as string;
+      await run(`-- a note\rCREATE TABLE \u00e9coles (id int); CREATE TABLE \u00c9COLES (id int);`);
+      await run(`DO $\u00e9$ BEGIN PERFORM 1; END $\u00e9$`);
+      await run(`CREATE TABLE "${name}".public.oracle_three (id int)`);
+      const { rows } = await run(
+        `SELECT (SELECT count(*)::int FROM pg_class WHERE relname IN ('\u00e9coles', '\u00c9coles')) AS letters,
+                to_regclass('oracle_three') IS NOT NULL AS three`,
+      );
+      expect(rows[0]).toEqual({ letters: 2, three: true });
+      expect(
+        ((await run(`SET SCHEMA 'pg_catalog'; SHOW search_path;`)) as unknown as { rows: unknown[] }[])[1]
+          ?.rows,
+      ).toEqual([{ search_path: 'pg_catalog' }]);
+      await run('RESET search_path');
+    });
+
+    it('what later statements do: a column added to the parent, a policy and a key dropped with a column, views dropped by CASCADE, ALTER on a view and a routine, overloads', async () => {
+      await run(`
+        CREATE TABLE oracle_a (id int PRIMARY KEY, k int, at date);
+        CREATE TABLE oracle_a_child () INHERITS (oracle_a);
+        ALTER TABLE oracle_a ADD COLUMN project_id uuid;
+        CREATE POLICY oracle_policy ON oracle_a USING (project_id IS NOT NULL);
+        ALTER TABLE oracle_a DROP COLUMN project_id CASCADE;
+        CREATE TABLE oracle_b (id int, a_id int REFERENCES oracle_a);
+        ALTER TABLE oracle_b DROP COLUMN a_id;
+        CREATE VIEW oracle_av WITH (security_invoker = true) AS SELECT id FROM oracle_a;
+        ALTER TABLE oracle_av RESET (security_invoker);
+        CREATE VIEW oracle_avv AS SELECT id FROM oracle_av;
+        CREATE TABLE oracle_ctas (x) AS SELECT 1 AS id, 2 AS project_id;
+        CREATE FUNCTION oracle_o(q text) RETURNS int LANGUAGE sql AS 'SELECT 1';
+        CREATE FUNCTION oracle_o(q int) RETURNS int LANGUAGE sql AS 'SELECT 1';
+        ALTER ROUTINE oracle_o(text) SECURITY DEFINER;
+        DROP FUNCTION oracle_o(int);
+      `);
+      const facts = async () =>
+        (
+          await run(`SELECT
+            (SELECT count(*)::int FROM pg_policy WHERE polname = 'oracle_policy') AS policies,
+            (SELECT count(*)::int FROM pg_constraint WHERE conrelid = 'oracle_b'::regclass AND contype = 'f') AS keys,
+            (SELECT reloptions FROM pg_class WHERE oid = to_regclass('oracle_av')) AS options,
+            (SELECT array_agg(attname::text ORDER BY attnum) FROM pg_attribute WHERE attrelid = 'oracle_ctas'::regclass AND attnum > 0) AS ctas,
+            (SELECT array_agg(prosecdef) FROM pg_proc WHERE proname = 'oracle_o') AS definers,
+            to_regclass('oracle_avv') IS NULL AS outer_dropped`)
+        ).rows[0];
+      expect(await facts()).toEqual({
+        policies: 0,
+        keys: 0,
+        options: null,
+        ctas: ['x', 'project_id'],
+        definers: [true],
+        outer_dropped: false,
+      });
+      await run('DROP TABLE oracle_a CASCADE');
+      expect(await facts()).toMatchObject({ outer_dropped: true });
+    });
+
+    it('the policies as the server prints them (pg_dump, drizzle-kit pull) are the ones the package builds, for every column type', async () => {
+      const names = ['project_id', 'user', 'Org'];
+      for (const columnType of Object.values(SCOPE_COLUMN_TYPE)) {
+        for (const column of names) {
+          const scope = defineProjectScope({
+            setting: 'app.project_id',
+            column,
+            columnType,
+            tables: ['oracle_printed'],
+            maintenanceRole: 'ops',
+          });
+          const table = `CREATE TABLE oracle_printed ("${column}" ${columnType} NOT NULL);`;
+          await run(
+            `DROP TABLE IF EXISTS oracle_printed; ${table} ${scopePolicySql(scope).replaceAll('"ops"', 'PUBLIC')}`,
+          );
+          const { rows } = await run(
+            `SELECT format('CREATE POLICY %I ON public.oracle_printed %s USING (%s) WITH CHECK (%s);', polname,
+                      CASE WHEN polname LIKE '%maintenance' THEN 'TO ops' END,
+                      pg_get_expr(polqual, polrelid), pg_get_expr(polwithcheck, polrelid)) AS sql
+               FROM pg_policy WHERE polrelid = 'oracle_printed'::regclass`,
+          );
+          const dump = `${table} ALTER TABLE ONLY public.oracle_printed FORCE ROW LEVEL SECURITY;
+            ALTER TABLE public.oracle_printed ENABLE ROW LEVEL SECURITY; ${rows.map(({ sql }) => sql).join('\n')}`;
+          expect(rows).toHaveLength(2);
+          expect([
+            columnType,
+            column,
+            migrationScopeViolations(scope, [{ name: 'dump.sql', sql: dump }]).violations,
+          ]).toEqual([columnType, column, []]);
+          // Another setting, or another type of the cast, is another policy.
+          for (const other of [
+            dump.replaceAll('app.project_id', 'app.org_id'),
+            dump.replaceAll('NULLIF', 'COALESCE'),
+          ]) {
+            expect(
+              migrationScopeViolations(scope, [{ name: 'dump.sql', sql: other }]).violations,
+            ).not.toEqual([]);
+          }
+        }
+      }
+    });
+
+    it('generated constraint names; a policy after RENAME COLUMN; keys after DROP CONSTRAINT … CASCADE', async () => {
+      const long = 'the_identifier_of_the_item_this_row_was_copied_from_in_2019';
+      const wide = 'oracle_a_table_with_a_name_that_takes_most_of_the_bytes';
+      const accented = '\u00e9'.repeat(30);
+      const cases: [string, string[], 'pkey' | 'key' | 'fkey'][] = [
+        [wide, [long], 'fkey'],
+        [wide, [long], 'fkey'],
+        [wide, ['id', 'other'], 'key'],
+        [wide, ['id'], 'pkey'],
+        ['oracle_short', [long], 'fkey'],
+        ['oracle_short', ['id', long], 'key'],
+        ['oracle_short', [accented], 'fkey'],
+      ];
+      await run(`CREATE TABLE oracle_target (id int UNIQUE);
+        CREATE TABLE ${wide} (id int, other int, ${long} int);
+        CREATE TABLE oracle_short (id int, ${long} int, ${accented} int);
+        ALTER TABLE ${wide} ADD FOREIGN KEY (${long}) REFERENCES oracle_target (id);
+        ALTER TABLE ${wide} ADD FOREIGN KEY (${long}) REFERENCES oracle_target (id);
+        ALTER TABLE ${wide} ADD UNIQUE (id, other);
+        ALTER TABLE ${wide} ADD PRIMARY KEY (id);
+        ALTER TABLE oracle_short ADD FOREIGN KEY (${long}) REFERENCES oracle_target (id);
+        ALTER TABLE oracle_short ADD UNIQUE (id, ${long});
+        ALTER TABLE oracle_short ADD FOREIGN KEY (${accented}) REFERENCES oracle_target (id);`);
+      const taken = new Set<string>();
+      for (const [table, columns, label] of cases) {
+        taken.add(generatedConstraintName(table, columns, label, (name) => taken.has(name)));
+      }
+      const keys = async (): Promise<string[]> =>
+        (
+          await run(
+            `SELECT conname::text AS name FROM pg_constraint
+              WHERE conrelid IN ('${wide}'::regclass, 'oracle_short'::regclass) AND contype IN ('p', 'u', 'f') ORDER BY 1`,
+          )
+        ).rows.map(({ name }) => name as string);
+      expect((await keys()).sort()).toEqual([...taken].sort());
+      await run('ALTER TABLE oracle_target DROP CONSTRAINT oracle_target_id_key CASCADE');
+      expect((await keys()).filter((name) => name.includes('fkey'))).toEqual([]);
+      await run(`CREATE TABLE oracle_swap (project_id uuid, project_uuid uuid);
+        CREATE POLICY oracle_swap_policy ON oracle_swap USING (project_id IS NOT NULL);
+        ALTER TABLE oracle_swap RENAME COLUMN project_id TO project_old;
+        ALTER TABLE oracle_swap RENAME COLUMN project_uuid TO project_id;`);
+      const { rows } = await run(
+        "SELECT pg_get_expr(polqual, polrelid) AS qual FROM pg_policy WHERE polrelid = 'oracle_swap'::regclass",
+      );
+      expect(rows).toEqual([{ qual: '(project_old IS NOT NULL)' }]);
     });
   },
 );

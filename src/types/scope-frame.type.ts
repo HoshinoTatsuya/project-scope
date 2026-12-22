@@ -5,6 +5,8 @@ export interface ScopeFrame {
   readonly setting: string;
   /** The scope value; null means cross-scope access. */
   readonly value: string | null;
-  /** False after the end of the transaction: continuations scheduled from the work are no longer bound to the frame. */
+  /** True only while the work runs (`duringWork`): continuations scheduled from it are not bound to the frame after its end. */
   active: boolean;
+  /** The work has returned and its context is being checked: the transaction accepts no more work. */
+  returned: boolean;
 }

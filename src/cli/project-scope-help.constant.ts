@@ -39,8 +39,8 @@ Exit codes: 0 ready, 10 not ready, 11 could not determine, 3 cannot connect,
 `,
   policies: `Usage: project-scope policies [scope] [options]
 
-Prints the migration SQL that enables the scope's policies (ENABLE and FORCE ROW LEVEL SECURITY and
-the policies) for every scope table. No database is contacted.
+Prints the migration SQL that enables the scope's policies for every scope table: ENABLE and FORCE ROW
+LEVEL SECURITY, the policies, and REVOKE TRUNCATE from PUBLIC and the current user. No database is contacted.
 
 Scope (one of):
   --config FILE              scope.json
@@ -48,6 +48,7 @@ Scope (one of):
                              [--maintenance-role NAME]
 
   --only-table NAME          print only these tables (repeatable; partitions allowed)
+  --maintenance-only         print only the policy of the cross-scope access role, for tables already protected
 
 Exit codes: 0 printed, 2 usage, 1 internal error
 `,

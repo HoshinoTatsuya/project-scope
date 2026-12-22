@@ -13,6 +13,12 @@ export interface ScopeCheckOptions {
    * impossible) — a session on the primary of the same database.
    */
   readonly referenceSession?: ScopeCatalogSession;
+  /**
+   * `session` is one client connection, not a pool. Needed behind a transaction-mode pooler (PgBouncer): there the
+   * transactions of one connection run on different server connections, and without this the check takes the
+   * session for a pool in disguise and answers `undetermined`. By default the server connection must not change.
+   */
+  readonly singleConnection?: boolean;
   /** Aborting stops the check like the ceiling does: `undetermined`, the session unusable. */
   readonly signal?: AbortSignal;
 }

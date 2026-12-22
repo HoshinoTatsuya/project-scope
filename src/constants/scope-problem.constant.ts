@@ -69,11 +69,15 @@ export const SCOPE_PROBLEM = {
   /**
    * A SECURITY DEFINER function or procedure that the session can reach
    * (EXECUTE, a trigger on a table it changes, an event trigger), while the
-   * owner bypasses the scope policies: a superuser, BYPASSRLS, a member of such a
-   * role, the cross-scope access role or a member of it. The body runs with the rights of the
-   * owner and sees the rows of all scopes.
+   * owner gets past the scope policies: it bypasses them (a superuser, BYPASSRLS, a member of such a
+   * role, the cross-scope access role or a member of it), or has a right of its own that the body uses (`DefinerCause`).
    */
   securityDefiner: 'security-definer',
+  /**
+   * A BEFORE trigger function that a foreign key action (ON DELETE CASCADE …) runs: the server switches to the table
+   * owner and turns FORCE off for it, so the queries of the body do not pass the policies.
+   */
+  triggerInCascade: 'trigger-in-cascade',
   /**
    * A function that the session can reach sets the scope or reason
    * parameter in its definition (`CREATE FUNCTION … SET app.project_id = …`):

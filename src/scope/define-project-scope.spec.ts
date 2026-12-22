@@ -44,6 +44,8 @@ describe('defineProjectScope', () => {
       'repeated: items',
     ],
     ['a role with a hyphen', { maintenanceRole: 'app-maint' }, 'maintenanceRole'],
+    ['every role as the maintenance role', { maintenanceRole: 'public' }, 'means every role'],
+    ['no role as the maintenance role', { maintenanceRole: 'NONE' }, 'is not a role'],
     ['a setting that is too long', { setting: `app.${'x'.repeat(60)}` }, 'longer than 63'],
     [
       'the policy name would coincide with the cross-scope access policy of another scope',
@@ -57,5 +59,11 @@ describe('defineProjectScope', () => {
     ],
   ])('%s is a refusal', (_label, patch, message) => {
     expect(() => defineProjectScope({ ...VALID, ...patch } as ProjectScopeOptions)).toThrow(message);
+  });
+
+  it('a misspelled option is named, not dropped', () => {
+    expect(() => defineProjectScope({ ...VALID, maintenaceRole: 'x' } as ProjectScopeOptions)).toThrow(
+      'unknown key "maintenaceRole"',
+    );
   });
 });

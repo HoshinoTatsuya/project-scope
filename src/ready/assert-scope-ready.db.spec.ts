@@ -4,6 +4,7 @@ import { SCOPE_COLUMN_TYPE } from '../constants/scope-column-type.constant';
 import { SCOPE_PROBLEM } from '../constants/scope-problem.constant';
 import { withScope } from '../context/with-scope';
 import { ScopeNotReadyError } from '../errors/scope-not-ready.error';
+import { maintenancePolicySql } from '../policy/maintenance-policy-sql';
 import { scopePolicySql } from '../policy/scope-policy-sql';
 import { defineProjectScope } from '../scope/define-project-scope';
 import { scopePredicateSql } from '../scope/scope-predicate-sql';
@@ -70,7 +71,8 @@ describeDb('assertScopeReady: the isolation works for the pool role [PG_TEST_URL
     const { scope } = await table(
       (s, name) =>
         `ALTER TABLE "${name}" ENABLE ROW LEVEL SECURITY; ALTER TABLE "${name}" FORCE ROW LEVEL SECURITY; ` +
-        `CREATE POLICY "${s.policyName}" ON "${name}" AS PERMISSIVE FOR ALL TO public USING (${scopePredicateSql(s)}) WITH CHECK (${scopePredicateSql(s)})`,
+        `CREATE POLICY "${s.policyName}" ON "${name}" AS PERMISSIVE FOR ALL TO public USING (${scopePredicateSql(s)}) WITH CHECK (${scopePredicateSql(s)}); ` +
+        maintenancePolicySql(s, `"${name}"`, s.maintenanceRole as string),
     );
     expect(await problemsOf(database.app, scope)).toEqual('ready');
   });
@@ -159,7 +161,7 @@ describeDb('assertScopeReady: the isolation works for the pool role [PG_TEST_URL
       const { name, scope } = await table(
         (s, n) =>
           `ALTER TABLE ${n} ENABLE ROW LEVEL SECURITY; ALTER TABLE ${n} FORCE ROW LEVEL SECURITY; ` +
-          `CREATE POLICY ${s.policyName} ON ${n} ${variant(s)}`,
+          `CREATE POLICY ${s.policyName} ON ${n} ${variant(s)}; ${maintenancePolicySql(s, n, s.maintenanceRole as string)}`,
       );
       expect([variant(scope), await problemsOf(database.app, scope)]).toEqual([
         variant(scope),

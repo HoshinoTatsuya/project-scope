@@ -52,7 +52,7 @@ forgot `WHERE tenant_id = …`: the case RLS is there for.
 
 ## Expected output
 
-The output of `REPRO_PG_IMAGE=postgres:15-alpine sh repro/run.sh` on 22 December 2026, project-scope 0.6.2 (server pids differ
+The output of `REPRO_PG_IMAGE=postgres:15-alpine sh repro/run.sh` on 22 December 2026, project-scope 0.7.0 (server pids differ
 from run to run):
 
 ```text

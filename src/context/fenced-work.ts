@@ -15,6 +15,10 @@ import type { PoolClient } from 'pg';
  * work goes through the same pg-runtime connection (under a pooler, through its filter):
  * it only reads the parameters, and the session values are reset by pg-runtime itself
  * (`resetAppSettings`).
+ *
+ * Only for the outermost work. A fence of a nested one would stand on the SAME connection as the queries of the outer
+ * work: they would pass through it, pg-runtime would count them as queries of the nested call, and a failed nested call
+ * would be undone together with a finished write of the outer work (instead of `SavepointUndoError`).
  */
 export async function fencedWork<T>(
   client: PoolClient,

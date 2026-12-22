@@ -1,5 +1,6 @@
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import {
+  alias,
   integer,
   pgMaterializedView,
   pgSchema,
@@ -127,6 +128,69 @@ describe('schemaScopeViolations', () => {
       'schema: the view items_total over the scope table items (its query reads it) without .with({ securityInvoker: true }) — the policies would be applied to its owner',
       'schema: the view plain_filtered over the scope table items (its query reads it) without .with({ securityInvoker: true }) — the policies would be applied to its owner',
     ]);
+  });
+
+  it('a joined table, an alias and sql.identifier are read as the table; a column or an alias with its name is not', () => {
+    const { items, events, plain } = schema;
+    const aliased = alias(items, 'a');
+    const violated = (view: unknown) =>
+      schemaScopeViolations(scopeOf(['items', 'audit.events']), { ...schema, view }).violations;
+    for (const [view, table] of [
+      [
+        pgView('v').as((qb) =>
+          qb.select({ id: plain.id }).from(plain).innerJoin(items, eq(items.id, plain.id)),
+        ),
+        'items',
+      ],
+      [
+        pgView('v').as((qb) =>
+          qb.select({ id: plain.id }).from(plain).leftJoin(events, eq(events.id, plain.id)),
+        ),
+        'audit.events',
+      ],
+      [pgView('v').as((qb) => qb.select({ id: aliased.id }).from(aliased)), 'items'],
+      [
+        pgView('v').as((qb) =>
+          qb.select({ id: plain.id }).from(plain).innerJoin(aliased, eq(aliased.id, plain.id)),
+        ),
+        'items',
+      ],
+      [pgView('v', { id: integer('id') }).as(sql`select id from ${sql.identifier('items')}`), 'items'],
+      // Only through the object: an alias of a table, and an expression with a name.
+      [
+        pgView('v', { id: integer('id') }).as(
+          sql`select id from ${plain} where exists (select 1 from ${aliased})`,
+        ),
+        'items',
+      ],
+      [
+        pgView('v', { n: integer('n') }).as(
+          sql`select ${sql`(select count(*) from ${items})`.as('n')} from ${plain}`,
+        ),
+        'items',
+      ],
+      [
+        pgView('v', { id: integer('id') }).as(
+          sql`select 1 from ${plain}, ${sql.identifier('audit')}.${sql.identifier('events')}`,
+        ),
+        'audit.events',
+      ],
+    ] as const) {
+      expect(violated(view)).toEqual([
+        `schema: the view v over the scope table ${table} (its query reads it) without .with({ securityInvoker: true }) — the policies would be applied to its owner`,
+      ]);
+    }
+    const stats = pgTable('stats', { id: integer('id'), items: integer('items') });
+    for (const view of [
+      pgView('v').as((qb) => qb.select({ items: stats.items }).from(stats)),
+      pgView('v').as((qb) => qb.select({ n: sql<number>`count(*)`.as('items') }).from(stats)),
+      pgView('v').as((qb) => {
+        const items = qb.select({ id: stats.id }).from(stats).as('items');
+        return qb.select({ id: items.id }).from(items);
+      }),
+    ]) {
+      expect(violated(view)).toEqual([]);
+    }
   });
 
   it('notScoped: the schema gate does not judge a view with a reason and reports that the entry was needed', () => {

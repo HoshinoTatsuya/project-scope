@@ -50,7 +50,7 @@ describe('evaluateScopeCoverage', () => {
     expect(report).toEqual({
       violations: [
         'schema: notes with the column project_id is not in the scope list — the protection does not cover it',
-        'notes: the column project_id exists, but the table is not in the scope list',
+        'notes: the column project_id exists, but the table is not in the scope list; add it, or, for a table that is read before the scope is known (memberships of a user), name the column otherwise',
       ],
       schemaTables: 3,
       migrations: 2,
@@ -59,9 +59,11 @@ describe('evaluateScopeCoverage', () => {
     });
   });
 
-  it('an empty schema and migrations — zero violations, but the sample is empty (the gate goes red on it)', () => {
+  it('an empty schema and migrations — the sample is empty: violations of both thresholds', () => {
     expect(evaluateScopeCoverage({ scope, schema: {}, migrations: [] })).toEqual({
       violations: [
+        'the sample degenerated: 0 tables in the schema, expected at least 1',
+        'the sample degenerated: 0 migrations, expected at least 1',
         'schema: items is in the scope list, but it is not in the schema',
         'schema: notes is in the scope list, but it is not in the schema',
         'items is in the scope list, but the migrations do not create it',
@@ -72,6 +74,18 @@ describe('evaluateScopeCoverage', () => {
       scopedInSchema: [],
       scopedInMigrations: [],
     });
+  });
+
+  it('minSchemaTables and minMigrations that are not met are violations; met ones are not', () => {
+    const judged = (minSchemaTables: number, minMigrations: number) =>
+      evaluateScopeCoverage({ scope, schema, migrations: MIGRATIONS, minSchemaTables, minMigrations })
+        .violations;
+    expect(judged(3, 2)).toEqual([]);
+    expect(judged(4, 3)).toEqual([
+      'the sample degenerated: 3 tables in the schema, expected at least 4',
+      'the sample degenerated: 2 migrations, expected at least 3',
+    ]);
+    expect(judged(Number.NaN, 2)).toHaveLength(1);
   });
 
   it('notScoped needed only by the schema (.existing()) is not "extra" for the migrations; an unneeded one is a violation', () => {

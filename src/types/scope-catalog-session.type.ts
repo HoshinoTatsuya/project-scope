@@ -1,7 +1,7 @@
 /**
  * One server session for `checkScopeCatalog`: every call goes to the SAME backend, in autocommit
- * (not inside a transaction opened by the caller). The check issues `BEGIN READ WRITE` … `ROLLBACK`
- * itself for the policy reference, and judges settings that are visible outside a transaction.
+ * (not inside a transaction opened by the caller). The check issues `BEGIN` … `ROLLBACK`
+ * itself (read-only, except for the policy reference), and judges settings that are visible outside a transaction.
  *
  * The values are text or null only, and the check reads one text column per query: the result does
  * not depend on how a driver parses types (booleans, arrays, oids). A node-postgres `Client` or

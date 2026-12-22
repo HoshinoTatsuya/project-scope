@@ -96,6 +96,7 @@ export async function checkScopeCatalog(
     scope,
     reference,
     'referenceSession (the CLI: --reference-url-env)',
+    { deadline: performance.now() + timeoutMs, single: options.singleConnection === true },
   );
   let outcome: Awaited<typeof checks> | string;
   try {

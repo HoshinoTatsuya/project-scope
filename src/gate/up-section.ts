@@ -6,7 +6,7 @@
  * reading the whole text.
  */
 export function upSection(name: string, sql: string): string {
-  const up = /^--\s*migrate:up\b.*$/m.exec(sql);
+  const up = /(?<![^\n])--\s*migrate:up\b[^\n]*/.exec(sql);
   if (up === null) {
     throw new Error(
       `readMigrationFiles (dbmate): ${name} — no line "-- migrate:up" at the start of a line: dbmate does not apply such a file`,
@@ -22,6 +22,6 @@ export function upSection(name: string, sql: string): string {
     );
   }
   const rest = sql.slice(up.index + up[0].length);
-  const down = /^--\s*migrate:down\b/m.exec(rest);
+  const down = /(?<![^\n])--\s*migrate:down\b/.exec(rest);
   return down === null ? rest : rest.slice(0, down.index);
 }

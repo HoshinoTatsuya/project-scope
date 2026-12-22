@@ -126,6 +126,8 @@ export const createCliFixture = async (): Promise<CliFixture> => {
      CREATE MATERIALIZED VIEW invoice_totals AS SELECT tenant_id, count(*) AS n FROM invoices GROUP BY tenant_id;
      CREATE VIEW invoice_list AS SELECT id, tenant_id, body FROM invoices;
      CREATE RULE wipe AS ON INSERT TO sink DO ALSO DELETE FROM invoices;
+     CREATE FUNCTION forget() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN DELETE FROM truncatable; RETURN OLD; END$$;
+     CREATE TRIGGER forget BEFORE DELETE ON payments FOR EACH ROW EXECUTE FUNCTION forget();
      GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${roles.brokenApp};
      GRANT TRUNCATE ON truncatable TO ${roles.brokenApp};
      GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO ${roles.brokenApp};

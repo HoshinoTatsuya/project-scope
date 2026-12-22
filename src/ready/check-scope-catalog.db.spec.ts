@@ -107,8 +107,9 @@ describeDb('checkScopeCatalog over any driver [PG_TEST_URL required]', () => {
       {
         code: SCOPE_PROBLEM.undetermined,
         table: null,
-        detail:
-          'session: the queries ran on different server sessions (a pool or a transaction-mode pooler): pass one connection',
+        detail: expect.stringMatching(
+          /^session: the queries ran on different server sessions: pass one connection, not a pool .*singleConnection: true/,
+        ),
       },
     ]);
     expect(sent).toHaveLength(2);

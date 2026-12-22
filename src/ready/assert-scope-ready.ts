@@ -21,7 +21,8 @@ import { undeterminedProblem } from './undetermined-problem';
  * A query that did not run or did not fit into `timeoutMs` is the reason
  * `undetermined`: "could not check" is a refusal, not a skip.
  *
- * The pool is the one under whose role the application works (`db.$client`).
+ * The pool is the one under whose role the application works (`db.$client`). Through a transaction-mode pooler the
+ * settings of the session are those of the server connections the check got, not of every one the pooler holds.
  */
 export async function assertScopeReady(
   pool: Pool,
@@ -68,7 +69,7 @@ export async function assertScopeReady(
     client.off('error', entry.onError);
     client.release(broken ?? entry.broken);
   };
-  const checks = collectProblems(pool, scope, options, acquire, release);
+  const checks = collectProblems(pool, scope, options, acquire, release, performance.now() + timeoutMs);
   let timer: NodeJS.Timeout | undefined;
   const deadline = new Promise<null>((resolve) => {
     timer = setTimeout(() => resolve(null), timeoutMs);

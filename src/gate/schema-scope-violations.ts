@@ -1,4 +1,4 @@
-import { is, SQL, StringChunk, Subquery, View } from 'drizzle-orm';
+import { is, SQL, Subquery, View } from 'drizzle-orm';
 import { toCamelCase, toSnakeCase } from 'drizzle-orm/casing';
 import {
   getMaterializedViewConfig,
@@ -14,9 +14,12 @@ import { SQL_NAME_PATTERN } from '../constants/sql-name-pattern.constant';
 import type { ProjectScope } from '../types/project-scope.type';
 import type { SchemaScopeOptions } from '../types/schema-scope-options.type';
 import type { SchemaScopeReport } from '../types/schema-scope-report.type';
+import { allowanceEntries } from './allowance-entries';
 import { allowanceProblems } from './allowance-problems';
 import { columnSqlName } from './column-sql-name';
 import { databaseCasingExists } from './database-casing-exists';
+import { fromClauseNames } from './from-clause-names';
+import { schemaQueryText } from './schema-query-text';
 import { sqlObjectName } from './sql-object-name';
 
 /**
@@ -33,7 +36,8 @@ import { sqlObjectName } from './sql-object-name';
  *   (or a view over it): `SELECT count(*) FROM items` does not output the column,
  *   but aggregates the rows of all scopes — as in the migration gate.
  *   The query is read by drizzle objects (tables, subqueries,
- *   views) and by the `sql` text (names of scope tables). A view
+ *   views, an alias by the name of its table), by the `sql` text (names of scope tables) and by the names
+ *   drizzle puts after `FROM` and `JOIN` (`sql.identifier`, a joined table in 0.45). A view
  *   `.existing()` describes an object outside the drizzle migrations — its parameters
  *   are checked by `assertScopeReady` over the catalog;
  * - a view from `notScoped` (with a reason) is not judged — as in the migration gate;
@@ -54,6 +58,11 @@ export function schemaScopeViolations(
   options: SchemaScopeOptions = {},
 ): SchemaScopeReport {
   const databaseCasing = databaseCasingExists();
+  if (options.casing !== undefined && !['snake_case', 'camelCase'].includes(options.casing)) {
+    throw new Error(
+      `schemaScopeViolations: casing '${String(options.casing)}' is unknown: 'snake_case' or 'camelCase', the value of the drizzle database option`,
+    );
+  }
   if (options.casing !== undefined && !databaseCasing) {
     throw new Error(
       `schemaScopeViolations: casing '${options.casing}' is a database option of drizzle-orm 0.45; drizzle-orm 1.0 names the columns in the table definition (snakeCase.table, camelCase.table) and the gate reads that name: remove casing`,
@@ -86,6 +95,7 @@ export function schemaScopeViolations(
   const views: unknown[] = [];
   const derived: string[] = [];
   const usedNotScoped = new Set<string>();
+  const notScoped = allowanceEntries('notScoped', options.notScoped);
   for (const module of modules) {
     if (typeof module !== 'object' || module === null) {
       throw new Error(
@@ -124,22 +134,23 @@ export function schemaScopeViolations(
     }
     if (is(node, PgTable)) {
       const config = getTableConfig(node);
-      const name = qualified(config.schema, config.name);
+      // An alias reports itself as the table name; the name in the database is under the same symbol in both lines.
+      const original = (node as unknown as Record<symbol, unknown>)[Symbol.for('drizzle:OriginalName')];
+      const name = qualified(config.schema, typeof original === 'string' ? original : config.name);
       return isScopeTable(name) ? name : null;
     }
-    if (is(node, StringChunk)) {
-      // The query text: a scope table or a schema view over it — by name.
-      // The chunk text: a list of strings in 0.45, one string in 1.0 (flat() takes both).
-      const text = [node.value].flat().join(' ');
-      for (const name of (text.match(anyName) ?? []).map(sqlObjectName)) {
+    if (is(node, SQL.Aliased)) {
+      return scopeTableRead(node.sql, depth + 1);
+    }
+    if (is(node, SQL)) {
+      // A scope table or a schema view over it — by name; then the drizzle objects.
+      const written = (schemaQueryText(node, false).match(anyName) ?? []).map(sqlObjectName);
+      for (const name of [...written, ...fromClauseNames(schemaQueryText(node, true))]) {
         const found = isScopeTable(name) ? name : scopeTableRead(viewsByName.get(name), depth + 1);
         if (found !== null) {
           return found;
         }
       }
-      return null;
-    }
-    if (is(node, SQL)) {
       for (const chunk of node.queryChunks) {
         const found = scopeTableRead(chunk, depth + 1);
         if (found !== null) {
@@ -168,7 +179,7 @@ export function schemaScopeViolations(
     const existing = !materialized && (config as { isExisting?: boolean }).isExisting === true;
     const invoker =
       !materialized && (config as { with?: { securityInvoker?: boolean } }).with?.securityInvoker === true;
-    if (Object.hasOwn(options.notScoped ?? {}, name)) {
+    if (Object.hasOwn(notScoped.entries, name)) {
       usedNotScoped.add(name);
       continue;
     }
@@ -191,7 +202,7 @@ export function schemaScopeViolations(
   }
   const scopedTables = [...tables].filter(([, scoped]) => scoped).map(([name]) => name);
   // Allowances — as in the migration gate: the reason is not shorter than the threshold, an extra entry is a violation.
-  const allowances = allowanceProblems('notScoped', options.notScoped ?? {}, usedNotScoped);
+  const allowances = allowanceProblems('notScoped', notScoped.entries, usedNotScoped);
   const violations = [
     ...scopedTables
       .filter((table) => !scope.tables.includes(table))
@@ -213,6 +224,7 @@ export function schemaScopeViolations(
         (field) =>
           `schema: the field ${field} without an explicit name becomes the column ${scope.column} in the database only with the drizzle database casing; pass casing to the gate (or set the column name explicitly)`,
       ),
+    ...notScoped.problems,
     ...allowances.reasons,
     ...allowances.unused,
   ];

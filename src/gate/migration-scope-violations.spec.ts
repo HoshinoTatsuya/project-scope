@@ -127,9 +127,9 @@ describe('migrationScopeViolations', () => {
     const sql = `${CREATE_ITEMS} ALTER TABLE items ENABLE ROW LEVEL SECURITY; ALTER TABLE items FORCE ROW LEVEL SECURITY;
       CREATE POLICY scope_app_project_id ON items ${clause};`;
     expect(check([sql]).violations).toEqual([
-      `0000_m.sql: the policy scope_app_project_id on items is not the right one: ${problem}`,
-      '0000_m.sql: items gets the column project_id, but the migration does not enable policy scope_app_project_id',
+      `0000_m.sql: items gets the column project_id, but the migration does not enable policy scope_app_project_id of the right form (${problem})`,
       'items is in the scope list, but by the end of the migrations the protection is not complete',
+      `0000_m.sql: the policy scope_app_project_id on items is not the right one: ${problem}; replace it by the output of scopePolicySql`,
     ]);
   });
 
@@ -138,9 +138,9 @@ describe('migrationScopeViolations', () => {
       check([`${CREATE_ITEMS}\n${PROTECT}`, 'ALTER POLICY scope_app_project_id ON items USING (true);'])
         .violations,
     ).toEqual([
-      '0001_m.sql: the policy scope_app_project_id on items after ALTER POLICY is not the right one: the expression is not the one the package builds (USING and WITH CHECK)',
-      '0001_m.sql: items — the scope protection is removed: no policy scope_app_project_id',
+      '0001_m.sql: items — the scope protection is removed: no policy scope_app_project_id of the right form (the expression is not the one the package builds (USING and WITH CHECK))',
       'items is in the scope list, but by the end of the migrations the protection is not complete',
+      '0001_m.sql: the policy scope_app_project_id on items after ALTER POLICY is not the right one: the expression is not the one the package builds (USING and WITH CHECK); replace it by the output of scopePolicySql',
     ]);
   });
 
@@ -163,14 +163,16 @@ describe('migrationScopeViolations', () => {
     expect(
       check([`${CREATE_ITEMS}\n${PROTECT}`, CREATE_PLAIN, 'ALTER TABLE plain ADD project_id uuid;'])
         .violations,
-    ).toContain('plain: the column project_id exists, but the table is not in the scope list');
+    ).toContain(
+      'plain: the column project_id exists, but the table is not in the scope list; add it, or, for a table that is read before the scope is known (memberships of a user), name the column otherwise',
+    );
   });
 
   it('a table with the scope column outside the list and a listed table that is not in the migrations are violations', () => {
     const extra = 'CREATE TABLE IF NOT EXISTS audit.events (id int, "project_id" uuid);';
     expect(check([`${CREATE_ITEMS}\n${PROTECT}`, extra]).violations).toEqual([
       '0001_m.sql: audit.events gets the column project_id, but the migration does not enable ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY, policy scope_app_project_id',
-      'audit.events: the column project_id exists, but the table is not in the scope list',
+      'audit.events: the column project_id exists, but the table is not in the scope list; add it, or, for a table that is read before the scope is known (memberships of a user), name the column otherwise',
     ]);
     expect(check([CREATE_PLAIN]).violations).toEqual([
       'items is in the scope list, but the migrations do not create it',
@@ -194,11 +196,13 @@ describe('migrationScopeViolations', () => {
 
   it('CREATE TABLE AS / LIKE is not parsed: outside the list without notScoped it is a violation; notScoped and the list are not', () => {
     const copy = 'CREATE TABLE report AS SELECT * FROM items;';
-    expect(check([`${CREATE_ITEMS}\n${PROTECT}`, copy]).violations).toEqual([
+    const run = { dataMigrations: { '0001_m.sql': 'runs under the owner with BYPASSRLS' } };
+    expect(check([`${CREATE_ITEMS}\n${PROTECT}`, copy], run).violations).toEqual([
       '0001_m.sql: CREATE TABLE report is not parsed (AS, LIKE, OF) — whether it has the column project_id cannot be determined; add the table to the scope list or to notScoped with a reason',
     ]);
     expect(
       check([`${CREATE_ITEMS}\n${PROTECT}`, copy], {
+        ...run,
         notScoped: { report: 'an aggregate without project rows inside' },
       }).violations,
     ).toEqual([]);
@@ -249,7 +253,7 @@ describe('migrationScopeViolations', () => {
       check([`${CREATE_ITEMS}\n${PROTECT}`, 'CREATE TABLE child (extra int) INHERITS (items);']).violations,
     ).toEqual([
       '0001_m.sql: child gets the column project_id, but the migration does not enable ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY, policy scope_app_project_id',
-      'child: the column project_id exists, but the table is not in the scope list',
+      'child: the column project_id exists, but the table is not in the scope list; add it, or, for a table that is read before the scope is known (memberships of a user), name the column otherwise',
     ]);
   });
 
@@ -270,11 +274,13 @@ describe('migrationScopeViolations', () => {
     );
     // A detached partition with the scope column is a standalone table outside the list.
     expect(check([partitioned(SCOPE), 'ALTER TABLE items DETACH PARTITION items_p0;']).violations).toEqual([
-      'items_p0: the column project_id exists, but the table is not in the scope list',
+      'items_p0: the column project_id exists, but the table is not in the scope list; add it, or, for a table that is read before the scope is known (memberships of a user), name the column otherwise',
     ]);
     expect(
       check([partitioned(SCOPE), 'ALTER TABLE items DETACH PARTITION items_p0 CONCURRENTLY;']).violations,
-    ).toEqual(['items_p0: the column project_id exists, but the table is not in the scope list']);
+    ).toEqual([
+      'items_p0: the column project_id exists, but the table is not in the scope list; add it, or, for a table that is read before the scope is known (memberships of a user), name the column otherwise',
+    ]);
     // A twin: a detached and dropped one has nothing to judge.
     expect(
       check([partitioned(SCOPE), 'ALTER TABLE items DETACH PARTITION items_p0;\nDROP TABLE items_p0;'])
@@ -321,7 +327,7 @@ describe('migrationScopeViolations', () => {
     ).toEqual([]);
     expect(check([`${CREATE_ITEMS}\n${PROTECT}`, 'ALTER TABLE items RENAME TO goods;']).violations).toEqual([
       'items is in the scope list, but the migrations do not create it',
-      'goods: the column project_id exists, but the table is not in the scope list',
+      'goods: the column project_id exists, but the table is not in the scope list; add it, or, for a table that is read before the scope is known (memberships of a user), name the column otherwise',
     ]);
   });
 
@@ -333,7 +339,7 @@ describe('migrationScopeViolations', () => {
       ]).violations,
     ).toEqual([
       '0000_m.sql: notes gets the column project_id, but the migration does not enable ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY, policy scope_app_project_id',
-      'notes: the column project_id exists, but the table is not in the scope list',
+      'notes: the column project_id exists, but the table is not in the scope list; add it, or, for a table that is read before the scope is known (memberships of a user), name the column otherwise',
     ]);
   });
 

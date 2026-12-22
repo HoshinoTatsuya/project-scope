@@ -19,6 +19,9 @@ const check = (migrations: string[], first: string = INIT): readonly string[] =>
     [first, ...migrations].map((sql, index) => ({ name: `000${index}_m.sql`, sql })),
   ).violations;
 
+const silent = (what: string): string =>
+  `0001_m.sql: ${what} reads items after FORCE ROW LEVEL SECURITY — run by a role subject to the policies and without a scope context it reads zero rows and reports no error; run it under a role that bypasses RLS or with the context of each scope, check the row counts, and add the file to dataMigrations with a reason`;
+
 /**
  * Code executed with owner rights, and what changes the meaning of names in a
  * migration: each case is a history after which scope A reads or
@@ -30,7 +33,7 @@ describe('migrationScopeViolations: owner rights, EXPLAIN ANALYZE, search_path, 
     const definer = (body: string): string =>
       `CREATE FUNCTION counted() RETURNS bigint LANGUAGE sql SECURITY DEFINER\nBEGIN ATOMIC\n  SELECT 1;\n  ${body};\nEND;`;
     expect(check([definer('SELECT count(*) FROM items')])).toEqual([
-      '0001_m.sql: a SECURITY DEFINER function over a scope table — it runs with the rights of the owner, who does not pass the policies',
+      '0001_m.sql: a SECURITY DEFINER function over a scope table (counted) — it runs with the rights of its owner: the policies are applied to the owner, not to the caller, and an owner that bypasses them opens the rows of all scopes',
     ]);
     expect(check([definer('SELECT count(*) FROM pg_class')])).toEqual([]);
   });
@@ -41,7 +44,7 @@ describe('migrationScopeViolations: owner rights, EXPLAIN ANALYZE, search_path, 
     const outer =
       'CREATE FUNCTION outer_bodies() RETURNS SETOF text LANGUAGE sql SECURITY DEFINER AS $$ SELECT * FROM inner_bodies() $$;';
     const expected = [
-      '0002_m.sql: SECURITY DEFINER function outer_bodies touches a scope table through inner_bodies — it runs with the rights of the owner, who does not pass the policies',
+      '0002_m.sql: SECURITY DEFINER function outer_bodies touches a scope table through inner_bodies — it runs with the rights of its owner: the policies are applied to the owner, not to the caller, and an owner that bypasses them opens the rows of all scopes',
     ];
     expect(check([inner, outer])).toEqual(expected);
     expect(
@@ -56,7 +59,7 @@ describe('migrationScopeViolations: owner rights, EXPLAIN ANALYZE, search_path, 
         'CREATE TRIGGER t AFTER INSERT ON notes FOR EACH ROW EXECUTE FUNCTION wipe();',
       ]),
     ).toEqual([
-      '0002_m.sql: SECURITY DEFINER function wipe touches a scope table through purge_all — it runs with the rights of the owner, who does not pass the policies',
+      '0002_m.sql: SECURITY DEFINER function wipe touches a scope table through purge_all — it runs with the rights of its owner: the policies are applied to the owner, not to the caller, and an owner that bypasses them opens the rows of all scopes',
     ]);
     expect(
       check([
@@ -111,20 +114,22 @@ describe('migrationScopeViolations: owner rights, EXPLAIN ANALYZE, search_path, 
       ]),
     ).toEqual([
       '0003_m.sql: ALTER FUNCTION outer_bodies OWNER TO — a SECURITY DEFINER function touches a scope table: the new owner decides whether it passes the policies',
-      '0002_m.sql: SECURITY DEFINER function outer_bodies touches a scope table through bodies — it runs with the rights of the owner, who does not pass the policies',
+      '0002_m.sql: SECURITY DEFINER function outer_bodies touches a scope table through bodies — it runs with the rights of its owner: the policies are applied to the owner, not to the caller, and an owner that bypasses them opens the rows of all scopes',
     ]);
   });
 
   it('EXPLAIN ANALYZE executes the statement: a materialized view and CREATE TABLE … AS under it are violations; EXPLAIN without ANALYZE is clean', () => {
     expect(check(['EXPLAIN ANALYZE CREATE MATERIALIZED VIEW mv AS SELECT * FROM items;'])).toEqual([
+      silent('CREATE MATERIALIZED VIEW'),
       '0001_m.sql: the materialized view mv over scope data — it has no RLS, REFRESH stores the rows visible to whoever refreshed it, for everyone',
     ]);
     expect(check(['EXPLAIN (ANALYZE, BUFFERS) CREATE TABLE items_copy AS SELECT * FROM items;'])).toEqual([
+      silent('CREATE TABLE'),
       '0001_m.sql: CREATE TABLE items_copy is not parsed (AS, LIKE, OF) — whether it has the column project_id cannot be determined; add the table to the scope list or to notScoped with a reason',
     ]);
     expect(
       check(['EXPLAIN (ANALYZE TRUE) CREATE MATERIALIZED VIEW mv AS SELECT * FROM items;']),
-    ).toHaveLength(1);
+    ).toHaveLength(2);
     expect(
       check([
         'EXPLAIN CREATE TABLE items_copy AS SELECT * FROM items;',

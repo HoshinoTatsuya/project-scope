@@ -1,11 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import type { Client } from 'pg';
+
+import type { ConnectionSettings } from '../cli-kit/connection-settings.type';
 import { createScrubber } from '../cli-kit/create-scrubber';
 import { errorText } from '../cli-kit/error-text';
 import { secretForms } from '../cli-kit/secret-forms';
 import { runProjectScopeCli } from './run-project-scope-cli';
 import { urlEnvNames } from './url-env-names';
+import { withinCeiling } from './within-ceiling';
 
 /**
  * The process wiring of the bin: environment, streams, files, node-postgres connections, signals.
@@ -31,6 +35,25 @@ function startProjectScopeCli(): void {
   };
   process.on('uncaughtException', crash);
   process.on('unhandledRejection', crash);
+  // A reader that closed the pipe (`| head -1`) is not a failure of the check: the exit code stays the verdict's.
+  for (const stream of [process.stdout, process.stderr]) {
+    stream.on('error', (error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EPIPE' && error.code !== 'ERR_STREAM_DESTROYED') {
+        crash(error);
+      }
+    });
+  }
+  const clientFor = (settings: ConnectionSettings, attemptTimeoutMs: number): Client => {
+    // Loaded here, not at the top: policies runs without pg, and check refuses a missing pg first (driverProblem).
+    const { Client: PgClient } = require('pg') as typeof import('pg');
+    return new PgClient({
+      ...(settings.connectionString === undefined ? {} : { connectionString: settings.connectionString }),
+      // A name in the URL wins (node-postgres lets the connection string override these fields).
+      application_name: process.env.PGAPPNAME ?? 'project-scope-check',
+      connectionTimeoutMillis: attemptTimeoutMs,
+      keepAlive: true,
+    });
+  };
   const toolVersion = (
     JSON.parse(readFileSync(join(__dirname, '..', '..', 'package.json'), 'utf8')) as { version: string }
   ).version;
@@ -49,32 +72,42 @@ function startProjectScopeCli(): void {
         return 'the pg package (node-postgres) is not installed where project-scope is: install it next to project-scope (npm i pg); check connects with it, policies does not need it';
       }
     },
-    connect: async (settings, attemptTimeoutMs) => {
-      // Loaded here, not at the top: policies runs without pg, and check refuses a missing pg first (driverProblem).
-      const { Client } = require('pg') as typeof import('pg');
-      const client = new Client({
-        ...(settings.connectionString === undefined ? {} : { connectionString: settings.connectionString }),
-        // A name in the URL wins (node-postgres lets the connection string override these fields).
-        application_name: process.env.PGAPPNAME ?? 'project-scope-check',
-        connectionTimeoutMillis: attemptTimeoutMs,
-        keepAlive: true,
-      });
+    describe: (settings) => {
+      try {
+        const { host, port, database, user } = clientFor(settings, 0);
+        return {
+          host,
+          port,
+          database: database ?? null,
+          user: user ?? null,
+          source: settings.display.source,
+        };
+      } catch {
+        // An unreadable certificate file, for one: connect() fails on the same error and names it.
+        return settings.display;
+      }
+    },
+    connect: async (settings, attemptTimeoutMs, signal) => {
+      const client = clientFor(settings, attemptTimeoutMs);
+      const destroy = (): void => {
+        (
+          client as unknown as { connection?: { stream?: { destroy(): void } } }
+        ).connection?.stream?.destroy();
+      };
       // A connection terminated by the server after the check must not crash the tool.
       client.on('error', () => undefined);
+      const connecting = client.connect();
       try {
-        await client.connect();
+        await withinCeiling(connecting, attemptTimeoutMs + 1_000, signal);
       } catch (error) {
-        await client.end().catch(() => undefined);
+        connecting.catch(() => undefined);
+        destroy();
         throw error;
       }
       return {
         session: { query: (text, values) => client.query(text, [...values]) },
         close: () => client.end(),
-        destroy: () => {
-          (
-            client as unknown as { connection?: { stream?: { destroy(): void } } }
-          ).connection?.stream?.destroy();
-        },
+        destroy,
       };
     },
     onSignal: (handler) => {
@@ -88,8 +121,12 @@ function startProjectScopeCli(): void {
     now: () => new Date(),
   }).then((code) => {
     process.exitCode = code;
-    // A socket the server keeps open must not hold the process: the verdict is already written.
-    setTimeout(() => process.exit(code), 3_000).unref();
+    // A socket the server keeps open must not hold the process — once the verdict is written: a slow reader of the
+    // pipe (psql waiting for a lock, a pager) gets the whole document first. A closed one ends the wait with an error.
+    const pending = [process.stdout, process.stderr].map(
+      (stream) => new Promise((resolve) => (stream.destroyed ? resolve(null) : stream.write('', resolve))),
+    );
+    void Promise.all(pending).then(() => setTimeout(() => process.exit(code), 3_000).unref());
   }, crash);
 }
 

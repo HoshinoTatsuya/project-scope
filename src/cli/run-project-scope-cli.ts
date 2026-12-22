@@ -31,6 +31,7 @@ import type { ProjectScopeCliIo } from './project-scope-cli-io.type';
 import { PROJECT_SCOPE_HELP } from './project-scope-help.constant';
 import { scopeFromArgs } from './scope-from-args';
 import { urlEnvNames } from './url-env-names';
+import { withinCeiling } from './within-ceiling';
 
 /**
  * `project-scope <check|policies> [options]`: the testable core of the bin; returns the exit code
@@ -163,7 +164,7 @@ export async function runProjectScopeCli(argv: readonly string[], io: ProjectSco
       const command = readCliArgs(argv, {
         strings: CHECK_FLAGS.strings,
         lists: [...CHECK_FLAGS.lists, 'only-table'],
-        flags: [...CHECK_FLAGS.flags, 'version'],
+        flags: [...CHECK_FLAGS.flags, 'version', 'maintenance-only'],
         maxPositionals: 1,
       }).positionals[0];
       if (argv.includes('--help') && command === undefined) {
@@ -179,7 +180,7 @@ export async function runProjectScopeCli(argv: readonly string[], io: ProjectSco
         const args = readCliArgs(argv, {
           strings: ['config', 'setting', 'column', 'column-type', 'maintenance-role'],
           lists: ['table', 'only-table'],
-          flags: ['help'],
+          flags: ['help', 'maintenance-only'],
           maxPositionals: 1,
         });
         if (args.flags.has('help')) {
@@ -194,7 +195,12 @@ export async function runProjectScopeCli(argv: readonly string[], io: ProjectSco
         const input = scopeFromArgs(args, io.cwd, io.readFile);
         const only = args.lists['only-table'];
         try {
-          out(scopePolicySql(input.scope, only === undefined ? {} : { tables: only }));
+          out(
+            scopePolicySql(input.scope, {
+              ...(only === undefined ? {} : { tables: only }),
+              ...(args.flags.has('maintenance-only') ? { policies: 'maintenance' } : {}),
+            }),
+          );
         } catch (error) {
           throw new CliUsageError(error instanceof Error ? error.message : String(error));
         }
@@ -223,12 +229,12 @@ export async function runProjectScopeCli(argv: readonly string[], io: ProjectSco
       state.configPath = input.configPath;
       state.configText = input.configText;
       state.sourceRoot = resolve(io.cwd, args.strings['source-root'] ?? '.');
-      const main: ConnectionSettings = connectionFromEnv(io.env, {
+      let main: ConnectionSettings = connectionFromEnv(io.env, {
         urlEnv: args.strings['url-env'],
         pgEnv: args.flags.has('pg-env'),
       });
       const referenceEnv = args.strings['reference-url-env'];
-      const reference =
+      let reference =
         referenceEnv === undefined ? undefined : connectionFromEnv(io.env, { urlEnv: referenceEnv });
       const connectTimeoutMs = parseMs(
         '--connect-timeout-ms',
@@ -246,6 +252,10 @@ export async function runProjectScopeCli(argv: readonly string[], io: ProjectSco
       if (driver !== null) {
         throw new CliUsageError(driver);
       }
+      main = { ...main, display: io.describe(main) };
+      if (reference !== undefined) {
+        reference = { ...reference, display: io.describe(reference) };
+      }
       state.connection = main.display;
       const open = async (settings: ConnectionSettings, role: string): Promise<CliSession | number> => {
         const where = `${settings.display.host ?? 'localhost'}:${String(settings.display.port ?? 5432)}/${settings.display.database ?? ''}`;
@@ -253,7 +263,9 @@ export async function runProjectScopeCli(argv: readonly string[], io: ProjectSco
           'info',
           `connecting to ${where} as ${settings.display.user ?? '(default user)'} (${role}, ${settings.display.source})`,
         );
-        const connected = await connectWithDeadline((attemptMs) => io.connect(settings, attemptMs), {
+        const attempt = (attemptMs: number): Promise<CliSession> =>
+          io.connect(settings, attemptMs, controller.signal);
+        const connected = await connectWithDeadline(attempt, {
           deadlineMs: connectTimeoutMs,
           signal: controller.signal,
           onRetry: (reason, attempt) =>
@@ -298,57 +310,75 @@ export async function runProjectScopeCli(argv: readonly string[], io: ProjectSco
         }
         referenceSession = opened;
       }
+      const checkStarted = performance.now();
       const report = await checkScopeCatalog(session.session, input.scope, {
         timeoutMs,
+        singleConnection: true,
         signal: controller.signal,
         ...(referenceSession === undefined ? {} : { referenceSession: referenceSession.session }),
       });
       state.checkedAs = report.checkedAs;
       state.serverVersionNum = report.serverVersionNum;
       state.problems = report.problems;
-      if (!report.sessionUnusable && state.signal === null && report.checkedAs !== null) {
+      let sessionUnusable = report.sessionUnusable;
+      if (!sessionUnusable && state.signal === null && report.checkedAs !== null) {
         try {
-          state.warnings = (await ownedScopeTables(session.session, input.scope)).map((table) => ({
+          // The rest of --timeout-ms, and at least a second: a check that has just finished should not lose its warnings.
+          const owned = await withinCeiling(
+            ownedScopeTables(session.session, input.scope),
+            Math.max(1_000, Math.ceil(timeoutMs - (performance.now() - checkStarted))),
+            controller.signal,
+          );
+          state.warnings = owned.map((table) => ({
             code: OWNER_WARNING_CODE,
             table,
             detail: `the checked role ${report.checkedAs?.currentUser ?? ''} owns this table or is a member of its owner: FORCE applies the policies to it now, but it can switch them off with one statement (ALTER TABLE … NO FORCE ROW LEVEL SECURITY, DROP POLICY) — give the tables to a migration role (ALTER TABLE … OWNER TO …)`,
           }));
         } catch (error) {
-          log('warn', `the table owners were not read: ${errorText(error, debug)}`);
+          sessionUnusable = true;
+          const detail = `the table owners were not read: ${errorText(error, debug)}`;
+          log('warn', detail);
+          if (args.flags.has('fail-on-warnings')) {
+            // Asked to fail on a warning, and whether there is one is not known: not a pass.
+            state.problems = [...state.problems, { code: SCOPE_PROBLEM.undetermined, table: null, detail }];
+          }
         }
       }
       if (report.checkedAs !== null) {
         log('info', `checked as ${report.checkedAs.currentUser} (login ${report.checkedAs.sessionUser})`);
       }
-      for (const held of sessions.splice(0)) {
-        if (report.sessionUnusable) {
+      const interruptedBy = state.signal;
+      // The verdict is known: a server that stopped answering must not keep it from being printed.
+      await Promise.all(
+        sessions.splice(0).map(async (held) => {
+          if (!sessionUnusable) {
+            await withinCeiling(held.close(), 1_000, controller.signal).catch(() => undefined);
+          }
           held.destroy();
-        } else {
-          await held.close().catch(() => undefined);
-        }
-      }
-      if (state.signal !== null) {
+        }),
+      );
+      if (interruptedBy !== null) {
         state.outcome = 'interrupted';
         state.exitCode = EXIT_CODE.interrupted;
         state.error = {
           code: 'interrupted',
           reason: null,
-          message: `interrupted by ${state.signal}: the check did not finish`,
+          message: `interrupted by ${interruptedBy}: the check did not finish`,
           sqlState: null,
           detail: null,
           hint: null,
           attempts: null,
         };
       } else if (
-        report.problems.length === 0 &&
+        state.problems.length === 0 &&
         (state.warnings.length === 0 || !args.flags.has('fail-on-warnings'))
       ) {
         state.outcome = 'ready';
         state.exitCode = EXIT_CODE.ok;
-      } else if (report.problems.length === 0) {
+      } else if (state.problems.length === 0) {
         state.outcome = 'not-ready';
         state.exitCode = EXIT_CODE.findings;
-      } else if (report.problems.some((problem) => problem.code !== SCOPE_PROBLEM.undetermined)) {
+      } else if (state.problems.some((problem) => problem.code !== SCOPE_PROBLEM.undetermined)) {
         state.outcome = 'not-ready';
         state.exitCode = EXIT_CODE.findings;
       } else {

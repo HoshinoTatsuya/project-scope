@@ -12,6 +12,8 @@ export const SCOPE_IDENTIFIER = {
   qualifiedName: /^(?:[A-Za-z_][A-Za-z0-9_$]{0,62}\.)?[A-Za-z_][A-Za-z0-9_$]{0,62}$/,
   setting: /^[a-z_][a-z0-9_$]*\.[a-z_][a-z0-9_$]*$/,
   maxLength: 63,
+  /** `name` in words, for refusal texts. */
+  rule: 'letters, digits, _ and $ in any case, not starting with a digit or $, up to 63 characters',
 } as const;
 
 deepFreeze(SCOPE_IDENTIFIER);

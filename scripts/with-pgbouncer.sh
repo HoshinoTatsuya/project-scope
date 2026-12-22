@@ -4,7 +4,7 @@
 # command runs. A test stand: the pooler checks role passwords with a query to pg_shadow (auth_query
 # under the stand superuser), the server trusts connections from the stand network (trust); the
 # pooler has one server connection per database and role — neighbours share it in turn
-# (PG_POOLER_POOL_SIZE changes that number, for bench/withscope-pooler-throughput.cjs).
+# (PG_POOLER_POOL_SIZE changes that number: the second run of `pnpm test:pgbouncer`, bench/withscope-pooler-throughput.cjs).
 set -euo pipefail
 # Pinned images, as in repro/run.sh: a floating tag would make a run unrepeatable. PG_TEST_IMAGE picks another.
 IMAGE="${PG_TEST_IMAGE:-postgres:17.12-alpine}"

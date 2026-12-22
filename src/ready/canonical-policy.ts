@@ -5,6 +5,7 @@ import type { CanonicalPolicy } from '../types/canonical-policy.type';
 import type { ProjectScope } from '../types/project-scope.type';
 import type { ScopeCatalogSession } from '../types/scope-catalog-session.type';
 import { factRows } from './fact-rows';
+import { limitStatementTime } from './limit-statement-time';
 
 /**
  * The reference of the policy expressions comes from the server ITSELF: the same policies are created on
@@ -23,6 +24,7 @@ import { factRows } from './fact-rows';
 export async function canonicalPolicy(
   session: ScopeCatalogSession,
   scope: ProjectScope,
+  deadline: number,
 ): Promise<{
   readonly canonical: CanonicalPolicy | undefined;
   readonly error: unknown;
@@ -34,6 +36,7 @@ export async function canonicalPolicy(
   let broken: Error | undefined;
   try {
     await session.query('BEGIN READ WRITE', []);
+    await limitStatementTime(session, deadline);
     await session.query(
       `CREATE TEMP TABLE ${probe} (${quoteIdentifier(scope.column)} ${scope.columnType}) ON COMMIT DROP`,
       [],

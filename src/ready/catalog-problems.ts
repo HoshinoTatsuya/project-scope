@@ -23,7 +23,7 @@ import { sharedCascadeFacts } from './shared-cascade-facts';
  *   a shared table that the session role can change — `foreign-key-across-scopes`;
  * - an accessible inheritance ancestor without the scope column — `inheritance-ancestor`;
  * - a rule on scope data — `rewrite-rule`.
- * Relations outside the protection are not judged only if it is PROVEN that they are inaccessible:
+ * Relations outside the protection, and partitions of a listed table, are not judged only if it is PROVEN that they are inaccessible:
  * no role the session can switch to has any privilege on the
  * table or its columns. A view without `security_invoker` is allowed if
  * its owner is the session role itself: then it passes that role's own policies.
@@ -54,6 +54,10 @@ export async function catalogProblems(
     const label =
       relation.listed ?? (relation.root === null ? relation.display : `${relation.root}/${relation.display}`);
     if (relation.listed !== null || relation.root !== null) {
+      if (relation.listed === null && relation.accessible === false) {
+        // A partition nobody of the session may touch directly: its rows are reached under the policy of its parent.
+        continue;
+      }
       problems.push(
         ...protectedRelationProblems(
           scope,
@@ -113,6 +117,14 @@ export async function catalogProblems(
           `the foreign key ${key.name} → ${key.parent} without a pair of ${scope.column} columns: the key check and cascades go past RLS ` +
           `(another scope changes and deletes rows, an insert answers whether another scope's row exists) — key (${scope.column}, …) REFERENCES (${scope.column}, …)`,
       });
+    } else if (key.moved !== null) {
+      problems.push({
+        code: SCOPE_PROBLEM.foreignKeyAcrossScopes,
+        table: key.child,
+        detail:
+          `the foreign key ${key.name} → ${key.parent} with ${key.moved} changes ${scope.column} itself: the server does not apply WITH CHECK to a cascade, ` +
+          `and the rows go to the scope of the column default or to none — name the other columns: ON DELETE SET … (parent_id)`,
+      });
     }
   }
   for (const key of await sharedCascadeFacts(
@@ -123,8 +135,8 @@ export async function catalogProblems(
       code: SCOPE_PROBLEM.foreignKeyAcrossScopes,
       table: key.child,
       detail:
-        `the foreign key ${key.name} → the shared table ${key.parent} with a cascade (${key.actions.join(', ')}), and the session role can change ${key.parent}: ` +
-        'deleting a shared row from the work of one scope changes the rows of all — change the shared table with the cross-scope access role (REVOKE from the application role) or remove the cascade',
+        `the foreign key ${key.name}: a cascade ${key.chain} from ${key.parent}, which is shared, and the session role has ${key.actions.join(', ')} on it: ` +
+        'changing a shared row from the work of one scope changes the rows of all — change the shared table with the cross-scope access role (REVOKE from the application role) or remove the cascade',
     });
   }
   for (const rule of await ruleFacts(

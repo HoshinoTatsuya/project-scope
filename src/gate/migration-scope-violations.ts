@@ -1,10 +1,11 @@
+import { ALL_DATA_ROLES } from '../constants/all-data-roles.constant';
 import { MIGRATION_STATEMENT } from '../constants/migration-statement.constant';
 import { SERVER_FILE_FUNCTIONS } from '../constants/server-file-functions.constant';
 import { SERVER_FILE_ROLES } from '../constants/server-file-roles.constant';
 import { SQL_NAME_PATTERN } from '../constants/sql-name-pattern.constant';
-import { maintenancePredicateSql } from '../scope/maintenance-predicate-sql';
-import { scopePredicateSql } from '../scope/scope-predicate-sql';
+import type { DerivedRelation } from '../types/derived-relation.type';
 import type { ForeignKeyDeclaration } from '../types/foreign-key-declaration.type';
+import type { KeyDeclaration } from '../types/key-declaration.type';
 import type { MigrationFile } from '../types/migration-file.type';
 import type { MigrationScopeOptions } from '../types/migration-scope-options.type';
 import type { MigrationScopeReport } from '../types/migration-scope-report.type';
@@ -12,19 +13,36 @@ import type { PolicyForm } from '../types/policy-form.type';
 import type { ProjectScope } from '../types/project-scope.type';
 import type { RoutineFacts } from '../types/routine-facts.type';
 import type { ScopeTableState } from '../types/scope-table-state.type';
+import type { TriggerDeclaration } from '../types/trigger-declaration.type';
+import { allowanceEntries } from './allowance-entries';
 import { allowanceProblems } from './allowance-problems';
+import { barePredicate } from './bare-predicate';
 import { definerViolations } from './definer-violations';
 import { explainedStatement } from './explained-statement';
 import { foreignKeyDeclaration } from './foreign-key-declaration';
+import { fromClauseNames } from './from-clause-names';
+import { generatedConstraintName } from './generated-constraint-name';
+import { keyDeclarations } from './key-declarations';
+import { matchingOverloads } from './matching-overloads';
+import { movedName } from './moved-name';
+import { nameParts } from './name-parts';
 import { parenthesizedBody } from './parenthesized-body';
 import { policyForm } from './policy-form';
-import { policyTail } from './policy-tail';
+import { policyReferences } from './policy-references';
+import { referencedNames } from './referenced-names';
+import { renameInExpression } from './rename-in-expression';
+import { routineFacts } from './routine-facts';
 import { routineReach } from './routine-reach';
+import { sameArguments } from './same-arguments';
 import { searchPathMovesNames } from './search-path-moves-names';
+import { searchPathSchemas } from './search-path-schemas';
+import { silentReads } from './silent-reads';
 import { splitSqlStatements } from './split-sql-statements';
 import { splitTopLevelCommas } from './split-top-level-commas';
 import { sqlObjectName } from './sql-object-name';
 import { viewIsInvoker } from './view-is-invoker';
+import { viewSources } from './view-sources';
+import { withPathSchemas } from './with-path-schemas';
 
 /**
  * The migrations in the order of application, with the state of each table: whether it has the scope
@@ -33,8 +51,9 @@ import { viewIsInvoker } from './view-is-invoker';
  *   ADD COLUMN, RENAME COLUMN, a partition or a child of a scope table) does not
  *   enable all three by its end — except the `adoptedLater` tables;
  * - a protection that was complete is removed (DISABLE, NO FORCE, DROP POLICY without a new one);
- * - the scope policy in a migration is not the one the package builds (the whole text
- *   is compared), or it is changed by ALTER POLICY;
+ * - the scope policy, as the history leaves it, is not the one the package builds: the whole text is compared, with the
+ *   form the server prints (pg_dump, drizzle-kit pull) accepted too. A policy replaced later is not judged: applied
+ *   migrations cannot be edited;
  * - a CREATE TABLE (and SELECT … INTO) whose columns the parser did not understand — without
  *   a `notScoped` entry;
  * - by the end of the history: a listed table is not protected, a table with the scope column is outside
@@ -43,13 +62,17 @@ import { viewIsInvoker } from './view-is-invoker';
  *   over scope data or a view without `security_invoker`; a rule on
  *   scope data; a foreign key to a scope table without a pair of scope columns;
  *   extra or unexplained allowances;
- * - a data change of a forced scope table in a migration (`UPDATE`, `DELETE`, `MERGE` on it, an `INSERT`
- *   that reads it) without a `dataMigrations` entry: run by a role subject to the policies and without a
+ * - a data change of a forced scope table in a migration, or a statement that keeps what it read there (`silentReads`),
+ *   without a `dataMigrations` entry: run by a role subject to the policies and without a
  *   scope context, it changes or reads zero rows and reports no error;
+ *   a SECURITY DEFINER routine that touches scope data. What touches it is decided here, by the final tables: a view,
+ *   a rule or a routine may be older than the scope column of its table;
  * - right away: a GRANT of the cross-scope access role or of a built-in role of access to server
- *   files, BYPASSRLS/SUPERUSER of a role, SECURITY DEFINER over scope tables,
+ *   files, BYPASSRLS/SUPERUSER of a role,
  *   and what the parser certainly reads differently from the server: the elements of
- *   `CREATE SCHEMA`, ROLLBACK, a change of `standard_conforming_strings`, UESCAPE.
+ *   `CREATE SCHEMA`, ROLLBACK, a change of `standard_conforming_strings`, UESCAPE;
+ * - a statement about a table, a view, a policy, a rule, a routine or a schema that no pattern has read: "did not
+ *   parse" is not "nothing to judge".
  *
  * The gate reads TEXT — it is a line of defence against mistakes, not against intent: the bodies of
  * `DO $$…$$` and dynamic SQL are not read. The state of the live database is judged by
@@ -65,24 +88,34 @@ export function migrationScopeViolations(
   // Partition → parent: partitions of a scope table are protected, but they are not added to the scope list.
   const parentOf = new Map<string, string>();
   // The policies of tables by migrations: the form (null — not parsed) and the file where it became so.
-  const policies = new Map<string, Map<string, { form: PolicyForm | null; file: string }>>();
+  const policies = new Map<
+    string,
+    Map<string, { form: PolicyForm | null; file: string; altered: boolean }>
+  >();
   // Child → ancestors (INHERITS, ALTER TABLE … INHERIT) with the file where the link appeared.
   const inheritsFrom = new Map<string, Map<string, string>>();
   const primaryKeys = new Map<string, readonly string[]>();
-  const derived = new Map<string, { kind: 'view' | 'matview'; invoker: boolean; file: string }>();
-  const rules = new Map<string, { table: string; name: string; file: string }>();
-  const foreignKeys = new Map<string, ForeignKeyDeclaration & { file: string }>();
-  // The routines of the migrations: owner rights, touching the scope, readability of the body.
-  const routines = new Map<string, RoutineFacts>();
-  const adoptedLater = options.adoptedLater ?? {};
-  const notScoped = options.notScoped ?? {};
+  // What a foreign key can rest on, by table and name: the primary keys, unique constraints and unique indexes.
+  const uniqueKeys = new Map<string, KeyDeclaration & { table: string; name: string }>();
+  const triggers = new Map<string, TriggerDeclaration>();
+  // All views and rules, not only those over scope data: a table may get the scope column after them.
+  const derived = new Map<string, DerivedRelation>();
+  const rules = new Map<string, { table: string; name: string; file: string; names: readonly string[] }>();
+  const foreignKeys = new Map<string, ForeignKeyDeclaration & { name: string; file: string }>();
+  // The routines of the migrations by name, one entry per overload.
+  const routines = new Map<string, RoutineFacts[]>();
+  const adopted = allowanceEntries('adoptedLater', options.adoptedLater);
+  const adoptedLater = adopted.entries;
+  const allowed = allowanceEntries('notScoped', options.notScoped);
+  const notScoped = allowed.entries;
   const dataMigrations = options.dataMigrations ?? {};
   const usedAdopted = new Set<string>();
   const usedDataMigrations = new Set<string>();
   const usedNotScoped = new Set<string>();
-  const predicate = policyTail(scopePredicateSql(scope));
-  const maintenancePredicate = policyTail(maintenancePredicateSql(scope));
-  /** An isolation policy of exactly the form the package builds; otherwise what is wrong. */
+  const references = policyReferences(scope);
+  const isReference = (known: ReadonlySet<string>, form: PolicyForm): boolean =>
+    [form.using, form.check].every((text) => text !== null && known.has(barePredicate(text)));
+  /** An isolation policy of the form the package builds or the server prints for it; otherwise what is wrong. */
   const isolationProblems = (form: PolicyForm | null): string[] =>
     form === null
       ? ['the policy text is not parsed']
@@ -92,7 +125,7 @@ export function migrationScopeViolations(
           ...(form.roles.length === 0 || (form.roles.length === 1 && form.roles[0] === 'public')
             ? []
             : [`TO ${form.roles.join(', ')}`]),
-          ...(form.using === predicate && form.check === predicate
+          ...(isReference(references.isolation, form)
             ? []
             : ['the expression is not the one the package builds (USING and WITH CHECK)']),
         ];
@@ -103,12 +136,12 @@ export function migrationScopeViolations(
     form.command === 'all' &&
     form.roles.length === 1 &&
     form.roles[0] === scope.maintenanceRole &&
-    form.using === maintenancePredicate &&
-    form.check === maintenancePredicate;
+    isReference(references.maintenance, form);
   const anyName = new RegExp(SQL_NAME_PATTERN.qualified, 'g');
   const forbiddenRoles = new Set([
     ...(scope.maintenanceRole === null ? [] : [scope.maintenanceRole]),
     ...SERVER_FILE_ROLES,
+    ...ALL_DATA_ROLES,
   ]);
   const fresh = (scoped: boolean): ScopeTableState => ({
     scoped,
@@ -116,6 +149,8 @@ export function migrationScopeViolations(
     force: false,
     policy: false,
     protectedOnce: false,
+    foreign: false,
+    assumed: false,
   });
   const stateOf = (table: string): ScopeTableState => {
     const existing = states.get(table);
@@ -127,9 +162,20 @@ export function migrationScopeViolations(
     return created;
   };
   const isScoped = (table: string): boolean => states.get(table)?.scoped ?? scope.tables.includes(table);
-  /** The text references a scope table or a view over its data. */
-  const refersToScope = (sql: string): boolean =>
-    (sql.match(anyName) ?? []).map(sqlObjectName).some((name) => isScoped(name) || derived.has(name));
+  /** Among the names there is a scope table or a view over its data (as of now; final after the last file). */
+  const touchesScope = (names: readonly string[], seen: Set<string> = new Set()): boolean =>
+    names.some((name) => {
+      if (isScoped(name)) {
+        return true;
+      }
+      const relation = seen.has(name) ? undefined : derived.get(name);
+      return relation !== undefined && touchesScope(relation.names, seen.add(name));
+    });
+  /** The partitions of a table and its INHERITS children. */
+  const descendantsOf = (table: string): { partitions: string[]; children: string[] } => ({
+    partitions: [...parentOf].filter(([, parent]) => parent === table).map(([partition]) => partition),
+    children: [...inheritsFrom].filter(([, parents]) => parents.has(table)).map(([child]) => child),
+  });
   const keyOf = (table: string, name: string): string => `${table}\u0000${name}`;
   /**
    * A rename or a schema move: everything the gate knows about the relation follows
@@ -166,6 +212,12 @@ export function migrationScopeViolations(
       primaryKeys.delete(from);
       primaryKeys.set(to, key);
     }
+    for (const map of [uniqueKeys, triggers] as Map<string, { table: string; name: string }>[]) {
+      for (const [at, entry] of [...map].filter(([, { table }]) => table === from)) {
+        map.delete(at);
+        map.set(keyOf(to, entry.name), { ...entry, table: to });
+      }
+    }
     for (const [key, declaration] of [...foreignKeys]) {
       if (declaration.table === from || declaration.references === from) {
         foreignKeys.delete(key);
@@ -177,18 +229,41 @@ export function migrationScopeViolations(
         foreignKeys.set(keyOf(moved.table, moved.name), moved);
       }
     }
+    const follow = (names: readonly string[]): string[] => names.map((name) => (name === from ? to : name));
     for (const [key, rule] of [...rules]) {
-      if (rule.table === from) {
-        rules.delete(key);
-        rules.set(keyOf(to, rule.name), { ...rule, table: to });
+      rules.delete(key);
+      const table = rule.table === from ? to : rule.table;
+      rules.set(keyOf(table, rule.name), { ...rule, table, names: follow(rule.names) });
+    }
+    // The server keeps a view bound to the relation; the text of a routine body may keep the old name: both count.
+    for (const relation of derived.values()) {
+      relation.names = follow(relation.names);
+      relation.relations = follow(relation.relations);
+      relation.sources = follow(relation.sources);
+    }
+    for (const routine of [...routines.values()].flat()) {
+      if (routine.names.includes(from)) {
+        routine.names = [...routine.names, to];
       }
     }
   };
-  /** Dropping a relation; the server drops the partitions of a partitioned table together with it. */
-  const dropRelation = (table: string, depth = 0): void => {
-    for (const [partition, parent] of [...parentOf]) {
-      if (parent === table && depth < 32) {
-        dropRelation(partition, depth + 1);
+  /**
+   * Dropping a relation; the server drops the partitions of a partitioned table together with it, and with CASCADE
+   * the views that read it. Without CASCADE it refuses while such a view exists: a view that seems to read the
+   * relation reads another one. The foreign keys that reference it are gone in both cases.
+   */
+  const dropRelation = (table: string, cascade: boolean, depth = 0): void => {
+    const known = states.has(table) || derived.has(table);
+    for (const partition of descendantsOf(table).partitions) {
+      if (depth < 32) {
+        dropRelation(partition, cascade, depth + 1);
+      }
+    }
+    if (known && cascade && depth < 32) {
+      for (const [view, relation] of [...derived]) {
+        if (view !== table && relation.sources.includes(table)) {
+          dropRelation(view, cascade, depth + 1);
+        }
       }
     }
     states.delete(table);
@@ -198,23 +273,209 @@ export function migrationScopeViolations(
     primaryKeys.delete(table);
     derived.delete(table);
     for (const [key, declaration] of [...foreignKeys]) {
-      if (declaration.table === table) {
+      if (declaration.table === table || (known && declaration.references === table)) {
         foreignKeys.delete(key);
       }
     }
-    for (const [key, rule] of [...rules]) {
-      if (rule.table === table) {
-        rules.delete(key);
+    for (const map of [rules, uniqueKeys, triggers] as Map<string, { table: string }>[]) {
+      for (const [key] of [...map].filter(([, entry]) => entry.table === table)) {
+        map.delete(key);
       }
     }
   };
   const addForeignKey = (file: string, declaration: ForeignKeyDeclaration | null): void => {
     if (declaration !== null) {
-      foreignKeys.set(keyOf(declaration.table, declaration.name), { ...declaration, file });
+      // A key without parent columns references the primary key as it is NOW: a later one does not change it.
+      const referencedColumns =
+        declaration.referencedColumns ?? primaryKeys.get(declaration.references) ?? null;
+      const { table, columns } = declaration;
+      const name =
+        declaration.name ??
+        generatedConstraintName(table, columns, 'fkey', (taken) => foreignKeys.has(keyOf(table, taken)));
+      foreignKeys.set(keyOf(table, name), { ...declaration, name, referencedColumns, file });
     }
   };
+  const addKey = (table: string, declaration: KeyDeclaration): void => {
+    if (declaration.kind === 'primary') {
+      primaryKeys.set(table, declaration.columns);
+    }
+    const name =
+      declaration.name ??
+      generatedConstraintName(
+        table,
+        declaration.columns,
+        declaration.kind === 'primary' ? 'pkey' : 'key',
+        (taken) => uniqueKeys.has(keyOf(table, taken)),
+      );
+    uniqueKeys.set(keyOf(table, name), { ...declaration, table, name });
+  };
+  /**
+   * A dropped primary key, unique constraint or index takes with CASCADE the foreign keys that rest on it. Another one
+   * over the same columns may be the one the server bound the key to: then the key stays known.
+   */
+  const dropKey = (key: string, cascade: boolean): void => {
+    const gone = uniqueKeys.get(key);
+    if (gone === undefined) {
+      return;
+    }
+    uniqueKeys.delete(key);
+    if (gone.kind === 'primary') {
+      primaryKeys.delete(gone.table);
+    }
+    const same = (columns: readonly string[] | null): boolean =>
+      columns !== null && [...columns].sort().join('\u0000') === [...gone.columns].sort().join('\u0000');
+    if (
+      !cascade ||
+      [...uniqueKeys.values()].some((other) => other.table === gone.table && same(other.columns))
+    ) {
+      return;
+    }
+    for (const [name, declaration] of [...foreignKeys]) {
+      if (declaration.references === gone.table && same(declaration.referencedColumns)) {
+        foreignKeys.delete(name);
+      }
+    }
+  };
+  /** Whether the scope policy of a table is the right one now; what is wrong is reported at the end of the history. */
+  const judgeIsolation = (table: string): void => {
+    const own = policies.get(table)?.get(scope.policyName);
+    if (own !== undefined || states.has(table)) {
+      stateOf(table).policy = own !== undefined && isolationProblems(own.form).length === 0;
+    }
+  };
+  /** Dropping a column takes away the primary key, the foreign keys and the policies that use it. */
+  const dropColumn = (table: string, column: string, cascade: boolean): void => {
+    if (primaryKeys.get(table)?.includes(column) === true) {
+      primaryKeys.delete(table);
+    }
+    for (const [key, declaration] of [...foreignKeys]) {
+      if (
+        (declaration.table === table && declaration.columns.includes(column)) ||
+        (declaration.references === table && declaration.referencedColumns?.includes(column) === true)
+      ) {
+        foreignKeys.delete(key);
+      }
+    }
+    for (const [name, { form }] of [...(policies.get(table) ?? [])]) {
+      const expressions = `${form?.using ?? ''} ${form?.check ?? ''}`;
+      if (renameInExpression(expressions, column, `${column}?`) !== expressions) {
+        policies.get(table)?.delete(name);
+        if (name === scope.policyName) {
+          stateOf(table).policy = false;
+        }
+      }
+    }
+    for (const [key] of [...uniqueKeys].filter(
+      ([, entry]) => entry.table === table && entry.columns.includes(column),
+    )) {
+      uniqueKeys.delete(key);
+    }
+    // A view over several relations may read the column of another one: it stays known.
+    for (const [view, relation] of cascade ? [...derived] : []) {
+      if (relation.sources.length === 1 && relation.sources[0] === table && relation.names.includes(column)) {
+        dropRelation(view, true);
+      }
+    }
+    if (column === scope.column) {
+      stateOf(table).scoped = false;
+      // An INHERITS child keeps a column of its own; whether it has one is not known, so it stays a scope table.
+      for (const partition of descendantsOf(table).partitions) {
+        dropColumn(partition, column, cascade);
+      }
+    }
+  };
+  /** The server binds keys and policies to the column: they follow the name, on the partitions and the children too. */
+  const renameColumn = (table: string, from: string, to: string, depth = 0): void => {
+    const follow = (columns: readonly string[]): string[] =>
+      columns.map((column) => (column === from ? to : column));
+    const key = primaryKeys.get(table);
+    if (key !== undefined) {
+      primaryKeys.set(table, follow(key));
+    }
+    for (const [name, declaration] of [...foreignKeys]) {
+      foreignKeys.set(name, {
+        ...declaration,
+        columns: declaration.table === table ? follow(declaration.columns) : declaration.columns,
+        referencedColumns:
+          declaration.references === table && declaration.referencedColumns !== null
+            ? follow(declaration.referencedColumns)
+            : declaration.referencedColumns,
+        cleared: declaration.table === table ? follow(declaration.cleared) : declaration.cleared,
+      });
+    }
+    for (const [at, entry] of uniqueKeys) {
+      if (entry.table === table) {
+        uniqueKeys.set(at, { ...entry, columns: follow(entry.columns) });
+      }
+    }
+    for (const policy of policies.get(table)?.values() ?? []) {
+      const expression = (text: string | null): string | null =>
+        text === null ? null : renameInExpression(text, from, to);
+      if (policy.form !== null) {
+        policy.form = {
+          ...policy.form,
+          using: expression(policy.form.using),
+          check: expression(policy.form.check),
+        };
+      }
+    }
+    judgeIsolation(table);
+    const { partitions, children } = descendantsOf(table);
+    for (const descendant of depth < 32 ? [...partitions, ...children] : []) {
+      renameColumn(descendant, from, to, depth + 1);
+    }
+  };
+  /** `ALTER VIEW` and `ALTER TABLE` on a view: the name after the action. */
+  const alterDerived = (name: string, action: string, withLiterals: string | undefined): string => {
+    const relation = derived.get(name);
+    const options = MIGRATION_STATEMENT.viewSetOptions.exec(action);
+    const renamed = MIGRATION_STATEMENT.renameTable.exec(action);
+    const moved = MIGRATION_STATEMENT.setSchema.exec(action);
+    if (relation !== undefined && options !== null && /\bsecurity_invoker\b/i.test(options[2] ?? '')) {
+      const values = MIGRATION_STATEMENT.viewSetOptions.exec(withLiterals ?? '')?.[2];
+      relation.invoker = options[1]?.toUpperCase() === 'SET' && viewIsInvoker(values);
+    }
+    if (renamed === null && moved === null) {
+      return name;
+    }
+    const to = movedName(name, {
+      name: renamed === null ? undefined : sqlObjectName(renamed[1] ?? ''),
+      schema: moved === null ? undefined : sqlObjectName(moved[1] ?? ''),
+    });
+    renameRelation(name, to);
+    return to;
+  };
+  const wrongPolicy = (table: string): string => {
+    const own = policies.get(table)?.get(scope.policyName);
+    const problems = own === undefined ? [] : isolationProblems(own.form);
+    return problems.length === 0 ? '' : ` of the right form (${problems.join('; ')})`;
+  };
+  const leakproof = (file: string, name: string, declaration: string): void => {
+    if (!MIGRATION_STATEMENT.leakproof.test(declaration)) {
+      return;
+    }
+    if (Object.hasOwn(notScoped, name)) {
+      usedNotScoped.add(name);
+      return;
+    }
+    violations.push(
+      `${file}: ${name} is LEAKPROOF — the server may run it on the rows of all scopes before the policy filters them; remove the mark`,
+    );
+  };
+  /** `SET app.project_id = …` with the parts quoted or bare. */
+  const scopeSetting = new RegExp(
+    `\\bSET ${scope.setting
+      .split('.')
+      .map((part) => `"?${part.replaceAll('$', '\\$')}"?`)
+      .join(' ?\\. ?')} ?(?:=|TO\\b|FROM\\b)`,
+    'i',
+  );
+  const inSchema = (name: string, schema: string): boolean =>
+    schema === 'public' ? !name.includes('.') : name.startsWith(`${schema}.`);
 
   violations.push(
+    ...adopted.problems,
+    ...allowed.problems,
     ...allowanceProblems('adoptedLater', adoptedLater, null).reasons,
     ...allowanceProblems('notScoped', notScoped, null).reasons,
     ...allowanceProblems('dataMigrations', dataMigrations, null).reasons,
@@ -224,6 +485,45 @@ export function migrationScopeViolations(
     const state = states.get(name);
     return state?.scoped === true && state.rls && state.force;
   };
+  /** The forced scope tables a relation is or reads through views, a materialized view included. */
+  const forcedThrough = (name: string, seen: Set<string> = new Set()): string[] => {
+    if (forcedScope(name)) {
+      return [name];
+    }
+    const relation = seen.has(name) ? undefined : derived.get(name);
+    seen.add(name);
+    return relation?.relations.flatMap((other) => forcedThrough(other, seen)) ?? [];
+  };
+  /** What the body of a routine leads to: the routines it names and the functions of the triggers it fires. */
+  const nextRoutines = (routine: RoutineFacts): string[] => [
+    ...routine.names,
+    ...[...triggers.values()]
+      .filter(({ table, events }) =>
+        routine.changes.some(
+          ({ name, changedBy }) =>
+            name === table && (changedBy === 'MERGE' || events.includes(changedBy ?? '')),
+        ),
+      )
+      .map(({ routine: name }) => name),
+  ];
+  /** `TRUNCATE … CASCADE` erases the tables with a foreign key to the named one too. */
+  const truncatesScope = (names: readonly string[], seen: Set<string> = new Set()): boolean =>
+    names.some((name) => {
+      if (isScoped(name)) {
+        return true;
+      }
+      if (seen.has(name)) {
+        return false;
+      }
+      seen.add(name);
+      const referencing = [...foreignKeys.values()].filter((key) => key.references === name);
+      return truncatesScope(
+        [...referencing.map(({ table }) => table), ...descendantsOf(name).partitions],
+        seen,
+      );
+    });
+  const routineTouches = (routine: RoutineFacts): boolean =>
+    touchesScope(routine.names) || truncatesScope(routine.truncated);
 
   for (const file of files) {
     const becameScoped = new Set<string>();
@@ -232,6 +532,11 @@ export function migrationScopeViolations(
       if (!state.scoped) {
         state.scoped = true;
         becameScoped.add(table);
+        // ADD COLUMN and RENAME COLUMN of a parent change its partitions and children too.
+        const { partitions, children } = descendantsOf(table);
+        for (const descendant of [...partitions, ...children]) {
+          markScoped(descendant);
+        }
       }
     };
     /** A new table whose columns the parser did not understand: in the list — protect it; notScoped — an allowance; otherwise a violation. */
@@ -249,19 +554,22 @@ export function migrationScopeViolations(
       );
       return false;
     };
+    const conformingStrings = `${file.name}: standard_conforming_strings in a migration — where a string ends depends on it, and the gate parser would read something other than what the server executes`;
     let statements: ReturnType<typeof splitSqlStatements>;
     try {
       statements = splitSqlStatements(file.sql);
     } catch (error) {
+      // Off, a backslash escapes a quote, and the text is cut in the wrong place: then this is the cause to name first.
+      if (MIGRATION_STATEMENT.conformingStrings.test(file.sql)) {
+        violations.push(conformingStrings);
+      }
       violations.push(
         `${file.name}: SQL not parsed (${error instanceof Error ? error.message : String(error)})`,
       );
       continue;
     }
     if (statements.some(({ text }) => MIGRATION_STATEMENT.conformingStrings.test(text))) {
-      violations.push(
-        `${file.name}: standard_conforming_strings in a migration — where a string ends depends on it, and the gate parser would read something other than what the server executes`,
-      );
+      violations.push(conformingStrings);
     }
     for (const statement of statements) {
       // EXPLAIN ANALYZE executes the statement — it is judged; EXPLAIN without ANALYZE executes nothing.
@@ -271,9 +579,11 @@ export function migrationScopeViolations(
       }
       const { text, masked } = executed;
       const path = MIGRATION_STATEMENT.searchPath.exec(text);
+      const sessionSchema = MIGRATION_STATEMENT.setSessionSchema.exec(text);
       const configuredPath = MIGRATION_STATEMENT.setConfigSearchPath.exec(text);
       if (
         (path !== null && searchPathMovesNames(path[1])) ||
+        (sessionSchema !== null && searchPathMovesNames(sessionSchema[1])) ||
         (configuredPath !== null && searchPathMovesNames(configuredPath[1]?.replaceAll("''", "'")))
       ) {
         violations.push(
@@ -298,24 +608,20 @@ export function migrationScopeViolations(
         );
         continue;
       }
-      const change = MIGRATION_STATEMENT.dataChange.exec(masked);
-      if (change !== null) {
-        const command = (change[1] ?? '').toUpperCase();
-        // An INSERT writes its target (a write without a context is refused loudly, 42501) and reads the rest.
-        const read = command === 'INSERT' ? masked.replace(MIGRATION_STATEMENT.insertTarget, ' ') : masked;
-        const tables = [
-          ...new Set((read.match(anyName) ?? []).map(sqlObjectName).filter(forcedScope)),
-        ].sort();
-        if (tables.length > 0) {
-          if (Object.hasOwn(dataMigrations, file.name)) {
-            usedDataMigrations.add(file.name);
-          } else {
-            violations.push(
-              `${file.name}: ${command} ${command === 'INSERT' ? 'reads' : 'on'} ${tables.join(', ')} after FORCE ROW LEVEL SECURITY — ` +
-                `run by a role subject to the policies and without a scope context it ${command === 'INSERT' ? 'reads' : 'changes'} zero rows and reports no error; ` +
-                'run it under a role that bypasses RLS or with the context of each scope, check the row counts, and add the file to dataMigrations with a reason',
-            );
-          }
+      if (MIGRATION_STATEMENT.storedSetting.test(masked) && scopeSetting.test(masked)) {
+        violations.push(
+          `${file.name}: SET ${scope.setting} stored in a role, a database, the server or a routine — whoever runs under it works in that scope without withScope; the context belongs to a transaction`,
+        );
+      }
+      const silent = silentReads(masked, forcedThrough);
+      if (silent !== null) {
+        if (Object.hasOwn(dataMigrations, file.name)) {
+          usedDataMigrations.add(file.name);
+        } else {
+          violations.push(
+            `${file.name}: ${silent.what} after FORCE ROW LEVEL SECURITY — run by a role subject to the policies and without a scope context ${silent.outcome} and reports no error; ` +
+              'run it under a role that bypasses RLS or with the context of each scope, check the row counts, and add the file to dataMigrations with a reason',
+          );
         }
       }
       const create = MIGRATION_STATEMENT.createTable.exec(masked);
@@ -323,13 +629,14 @@ export function migrationScopeViolations(
         if (create[1] !== undefined) {
           continue; // a temporary table lives until the end of the migrator session
         }
-        const table = sqlObjectName(create[3] ?? '');
-        if (create[2] !== undefined && states.has(table)) {
+        const table = sqlObjectName(create[4] ?? '');
+        const before = states.get(table);
+        if (create[3] !== undefined && before !== undefined && !before.assumed) {
           continue; // IF NOT EXISTS of an existing one — the server does nothing
         }
-        const rest = (create[4] ?? '').trim();
-        dropRelation(table);
-        states.set(table, fresh(false));
+        const rest = (create[5] ?? '').trim();
+        dropRelation(table, false);
+        states.set(table, { ...fresh(false), foreign: create[2] !== undefined });
         const partition = MIGRATION_STATEMENT.partitionOf.exec(rest);
         const body = parenthesizedBody(rest);
         let scoped: boolean | null = null;
@@ -341,19 +648,8 @@ export function migrationScopeViolations(
           const elements = splitTopLevelCommas(body.body);
           for (const element of elements) {
             addForeignKey(file.name, foreignKeyDeclaration(table, element));
-            const key = MIGRATION_STATEMENT.primaryKey.exec(element);
-            if (key !== null) {
-              primaryKeys.set(
-                table,
-                (key[1] ?? '').split(',').map((column) => sqlObjectName(column.trim())),
-              );
-            } else if (
-              !MIGRATION_STATEMENT.tableConstraint.test(element) &&
-              MIGRATION_STATEMENT.columnPrimaryKey.test(element)
-            ) {
-              primaryKeys.set(table, [
-                sqlObjectName(MIGRATION_STATEMENT.columnName.exec(element)?.[1] ?? ''),
-              ]);
+            for (const key of keyDeclarations(element)) {
+              addKey(table, key);
             }
           }
           if (!elements.some((element) => MIGRATION_STATEMENT.likeElement.test(element))) {
@@ -369,7 +665,15 @@ export function migrationScopeViolations(
               inheritsFrom.set(table, new Map(parents.map((parent) => [parent, file.name])));
             }
             scoped = columns.includes(scope.column) || parents.some(isScoped);
+            if (!scoped && MIGRATION_STATEMENT.asQuery.test(body.rest)) {
+              // The list may be shorter than the query: the other columns keep the names of the query.
+              scoped = null;
+            }
           }
+        }
+        // `assumed`: an ALTER TABLE IF EXISTS before gave it the scope column, whether it existed is not known.
+        if (before?.assumed === true && before.scoped) {
+          scoped = true;
         }
         if (scoped ?? unparsedTable(table, 'CREATE TABLE', 'AS, LIKE, OF')) {
           markScoped(table);
@@ -380,7 +684,7 @@ export function migrationScopeViolations(
       if (selectInto !== null) {
         if (selectInto[1] === undefined) {
           const table = sqlObjectName(selectInto[2] ?? '');
-          dropRelation(table);
+          dropRelation(table, false);
           states.set(table, fresh(false));
           if (unparsedTable(table, 'SELECT … INTO', 'a new table from a query')) {
             markScoped(table);
@@ -390,9 +694,22 @@ export function migrationScopeViolations(
       }
       const alter = MIGRATION_STATEMENT.alterTable.exec(masked);
       if (alter !== null) {
-        let table = sqlObjectName(alter[1] ?? '');
-        for (const action of splitTopLevelCommas(alter[2] ?? '')) {
+        let table = sqlObjectName(alter[2] ?? '');
+        const actions = splitTopLevelCommas(alter[3] ?? '');
+        if (derived.has(table)) {
+          // The server accepts ALTER TABLE on a view.
+          const texts = splitTopLevelCommas(MIGRATION_STATEMENT.alterTable.exec(text)?.[3] ?? '');
+          for (const [index, action] of actions.entries()) {
+            table = alterDerived(table, action, texts.length === actions.length ? texts[index] : undefined);
+          }
+          continue;
+        }
+        if (alter[1] !== undefined && !states.has(table)) {
+          states.set(table, { ...fresh(false), assumed: true });
+        }
+        for (const action of actions) {
           const state = stateOf(table);
+          const renamedConstraint = MIGRATION_STATEMENT.renameConstraint.exec(action);
           const added = MIGRATION_STATEMENT.addColumn.exec(action);
           const constraint = MIGRATION_STATEMENT.addConstraint.exec(action);
           const dropped = MIGRATION_STATEMENT.dropColumn.exec(action);
@@ -404,7 +721,10 @@ export function migrationScopeViolations(
           const detached = MIGRATION_STATEMENT.detachPartition.exec(action);
           const inherit = MIGRATION_STATEMENT.inherit.exec(action);
           const noInherit = MIGRATION_STATEMENT.noInherit.exec(action);
-          const addedKey = MIGRATION_STATEMENT.primaryKey.exec(action.replace(/^ADD /i, ''));
+          const addedKeys = /^ADD /i.test(action) ? keyDeclarations(action.replace(/^ADD /i, '')) : [];
+          for (const key of addedKeys) {
+            addKey(table, key);
+          }
           if (inherit !== null) {
             const parent = sqlObjectName(inherit[1] ?? '');
             const parents = inheritsFrom.get(table) ?? new Map<string, string>();
@@ -415,11 +735,6 @@ export function migrationScopeViolations(
             }
           } else if (noInherit !== null) {
             inheritsFrom.get(table)?.delete(sqlObjectName(noInherit[1] ?? ''));
-          } else if (/^ADD /i.test(action) && addedKey !== null) {
-            primaryKeys.set(
-              table,
-              (addedKey[1] ?? '').split(',').map((column) => sqlObjectName(column.trim())),
-            );
           } else if (MIGRATION_STATEMENT.enableRls.test(action)) {
             state.rls = true;
           } else if (MIGRATION_STATEMENT.disableRls.test(action)) {
@@ -429,25 +744,46 @@ export function migrationScopeViolations(
           } else if (MIGRATION_STATEMENT.noForceRls.test(action)) {
             state.force = false;
           } else if (renamedTable !== null || movedSchema !== null) {
-            const short = table.slice(table.lastIndexOf('.') + 1);
-            const schema = table.includes('.') ? table.slice(0, table.lastIndexOf('.')) : 'public';
-            const quoted = (part: string): string => `"${part.replaceAll('"', '""')}"`;
-            const renamed =
-              renamedTable !== null
-                ? sqlObjectName(`${quoted(schema)}.${quoted(sqlObjectName(renamedTable[1] ?? ''))}`)
-                : sqlObjectName(`${quoted(sqlObjectName(movedSchema?.[1] ?? ''))}.${quoted(short)}`);
+            const renamed = movedName(table, {
+              name: renamedTable === null ? undefined : sqlObjectName(renamedTable[1] ?? ''),
+              schema: movedSchema === null ? undefined : sqlObjectName(movedSchema[1] ?? ''),
+            });
             renameRelation(table, renamed);
             if (becameScoped.delete(table)) {
               becameScoped.add(renamed);
             }
             table = renamed;
+          } else if (renamedConstraint !== null) {
+            const key = keyOf(table, sqlObjectName(renamedConstraint[1] ?? ''));
+            const declaration = foreignKeys.get(key);
+            if (declaration !== undefined) {
+              const name = sqlObjectName(renamedConstraint[2] ?? '');
+              foreignKeys.delete(key);
+              foreignKeys.set(keyOf(table, name), { ...declaration, name });
+            }
+            const unique = uniqueKeys.get(key);
+            if (unique !== undefined) {
+              const name = sqlObjectName(renamedConstraint[2] ?? '');
+              uniqueKeys.delete(key);
+              uniqueKeys.set(keyOf(table, name), { ...unique, name });
+            }
           } else if (renamedColumn !== null) {
             const from = sqlObjectName(renamedColumn[1] ?? '');
             const to = sqlObjectName(renamedColumn[2] ?? '');
+            renameColumn(table, from, to);
             if (to === scope.column) {
               markScoped(table);
             } else if (from === scope.column) {
-              state.scoped = false;
+              const unscope = (relation: string): void => {
+                stateOf(relation).scoped = false;
+                const { partitions, children } = descendantsOf(relation);
+                for (const descendant of [...partitions, ...children]) {
+                  if (isScoped(descendant)) {
+                    unscope(descendant);
+                  }
+                }
+              };
+              unscope(table);
             }
           } else if (constraint !== null) {
             addForeignKey(file.name, foreignKeyDeclaration(table, constraint[1] ?? ''));
@@ -457,9 +793,11 @@ export function migrationScopeViolations(
               markScoped(table);
             }
           } else if (droppedConstraint !== null) {
-            foreignKeys.delete(keyOf(table, sqlObjectName(droppedConstraint[1] ?? '')));
-          } else if (dropped !== null && sqlObjectName(dropped[1] ?? '') === scope.column) {
-            state.scoped = false;
+            const key = keyOf(table, sqlObjectName(droppedConstraint[1] ?? ''));
+            foreignKeys.delete(key);
+            dropKey(key, droppedConstraint[2] !== undefined);
+          } else if (dropped !== null) {
+            dropColumn(table, sqlObjectName(dropped[1] ?? ''), dropped[2] !== undefined);
           } else if (attached !== null) {
             const partition = sqlObjectName(attached[1] ?? '');
             parentOf.set(partition, table);
@@ -469,6 +807,10 @@ export function migrationScopeViolations(
           } else if (detached !== null) {
             // A partition with the scope column became standalone: to the list or to notScoped.
             parentOf.delete(sqlObjectName(detached[1] ?? ''));
+          } else if (MIGRATION_STATEMENT.rlsAction.test(action)) {
+            violations.push(
+              `${file.name}: ALTER TABLE ${table} ${action} — the gate did not read this action about row level security`,
+            );
           }
         }
         continue;
@@ -479,7 +821,9 @@ export function migrationScopeViolations(
       if (changed !== null) {
         let name = sqlObjectName(changed[1] ?? '');
         const table = sqlObjectName(changed[2] ?? '');
-        const onTable = policies.get(table) ?? new Map<string, { form: PolicyForm | null; file: string }>();
+        const onTable =
+          policies.get(table) ??
+          new Map<string, { form: PolicyForm | null; file: string; altered: boolean }>();
         policies.set(table, onTable);
         // The prefix `… POLICY name ON table` is the same in the text and in the mask: it has no literals.
         const tail = text.slice(changed[0].length).trim();
@@ -488,9 +832,6 @@ export function migrationScopeViolations(
         if (renamed !== null) {
           form = onTable.get(name)?.form ?? null;
           onTable.delete(name);
-          if (name === scope.policyName) {
-            stateOf(table).policy = false;
-          }
           name = sqlObjectName(renamed[1] ?? '');
         } else if (alterPolicy !== null) {
           const before = onTable.get(name)?.form;
@@ -498,16 +839,8 @@ export function migrationScopeViolations(
         } else {
           form = policyForm(tail);
         }
-        onTable.set(name, { form, file: file.name });
-        if (name === scope.policyName) {
-          const problems = isolationProblems(form);
-          stateOf(table).policy = problems.length === 0;
-          if (problems.length > 0) {
-            violations.push(
-              `${file.name}: the policy ${scope.policyName} on ${table}${alterPolicy === null ? '' : ' after ALTER POLICY'} is not the right one: ${problems.join('; ')}`,
-            );
-          }
-        }
+        onTable.set(name, { form, file: file.name, altered: alterPolicy !== null });
+        judgeIsolation(table);
         continue;
       }
       const dropPolicy = MIGRATION_STATEMENT.dropPolicy.exec(masked);
@@ -523,53 +856,52 @@ export function migrationScopeViolations(
       const dropTable = MIGRATION_STATEMENT.dropTable.exec(masked);
       if (dropTable !== null) {
         for (const name of dropTable[1]?.match(anyName) ?? []) {
-          dropRelation(sqlObjectName(name));
+          dropRelation(sqlObjectName(name), dropTable[2] !== undefined);
         }
         continue;
       }
       const createView = MIGRATION_STATEMENT.createView.exec(masked);
       if (createView !== null) {
         const name = sqlObjectName(createView[2] ?? '');
-        if (createView[1] === undefined && refersToScope(createView[3] ?? '')) {
+        // A temporary view lives until the end of the migrator session.
+        if (createView[1] === undefined) {
           derived.set(name, {
             kind: 'view',
             invoker: viewIsInvoker(MIGRATION_STATEMENT.viewOptions.exec(text)?.[1]),
             file: file.name,
+            names: referencedNames(createView[3] ?? '').filter((other) => other !== name),
+            relations: fromClauseNames(createView[3] ?? ''),
+            sources: viewSources(createView[3] ?? ''),
           });
-        } else {
-          derived.delete(name);
         }
         continue;
       }
       const createMaterialized = MIGRATION_STATEMENT.createMaterializedView.exec(masked);
       if (createMaterialized !== null) {
         const name = sqlObjectName(createMaterialized[1] ?? '');
-        if (refersToScope(createMaterialized[2] ?? '')) {
-          derived.set(name, { kind: 'matview', invoker: false, file: file.name });
+        const query = createMaterialized[2] ?? '';
+        if (!derived.has(name)) {
+          derived.set(name, {
+            kind: 'matview',
+            invoker: false,
+            file: file.name,
+            names: referencedNames(query).filter((other) => other !== name),
+            relations: fromClauseNames(query),
+            sources: viewSources(query),
+          });
         }
         continue;
       }
       const alterView = MIGRATION_STATEMENT.alterView.exec(masked);
       if (alterView !== null) {
         const name = sqlObjectName(alterView[2] ?? '');
-        const view = derived.get(name);
-        const action = alterView[3] ?? '';
-        const options = MIGRATION_STATEMENT.viewSetOptions.exec(
-          MIGRATION_STATEMENT.alterView.exec(text)?.[3] ?? action,
-        );
-        const renamed = MIGRATION_STATEMENT.renameTable.exec(action);
-        if (view !== undefined && options !== null && /\bsecurity_invoker\b/i.test(options[2] ?? '')) {
-          view.invoker = options[1]?.toUpperCase() === 'SET' && viewIsInvoker(options[2]);
-        } else if (view !== undefined && renamed !== null) {
-          derived.delete(name);
-          derived.set(sqlObjectName(renamed[1] ?? ''), view);
-        }
+        alterDerived(name, alterView[3] ?? '', MIGRATION_STATEMENT.alterView.exec(text)?.[3]);
         continue;
       }
       const dropView = MIGRATION_STATEMENT.dropView.exec(masked);
       if (dropView !== null) {
         for (const name of dropView[1]?.match(anyName) ?? []) {
-          derived.delete(sqlObjectName(name));
+          dropRelation(sqlObjectName(name), dropView[2] !== undefined);
         }
         continue;
       }
@@ -577,14 +909,86 @@ export function migrationScopeViolations(
       if (createRule !== null) {
         const name = sqlObjectName(createRule[1] ?? '');
         const table = sqlObjectName(createRule[2] ?? '');
-        if (isScoped(table) || derived.has(table) || refersToScope(createRule[3] ?? '')) {
-          rules.set(keyOf(table, name), { table, name, file: file.name });
-        }
+        rules.set(keyOf(table, name), {
+          table,
+          name,
+          file: file.name,
+          names: referencedNames(createRule[3] ?? ''),
+        });
         continue;
       }
       const dropRule = MIGRATION_STATEMENT.dropRule.exec(masked);
       if (dropRule !== null) {
         rules.delete(keyOf(sqlObjectName(dropRule[2] ?? ''), sqlObjectName(dropRule[1] ?? '')));
+        continue;
+      }
+      const alterRule = MIGRATION_STATEMENT.alterRule.exec(masked);
+      if (alterRule !== null) {
+        const table = sqlObjectName(alterRule[2] ?? '');
+        const key = keyOf(table, sqlObjectName(alterRule[1] ?? ''));
+        const rule = rules.get(key);
+        if (rule !== undefined) {
+          const name = sqlObjectName(alterRule[3] ?? '');
+          rules.delete(key);
+          rules.set(keyOf(table, name), { ...rule, name });
+        }
+        continue;
+      }
+      const dropSchema = MIGRATION_STATEMENT.dropSchema.exec(masked);
+      const renameSchema = MIGRATION_STATEMENT.renameSchema.exec(masked);
+      if (dropSchema !== null || renameSchema !== null) {
+        const schemas =
+          dropSchema === null
+            ? [sqlObjectName(renameSchema?.[1] ?? '')]
+            : splitTopLevelCommas(dropSchema[1] ?? '').map(sqlObjectName);
+        const to = renameSchema === null ? null : sqlObjectName(renameSchema[2] ?? '');
+        for (const schema of schemas) {
+          for (const name of [...states.keys(), ...derived.keys()].filter((each) => inSchema(each, schema))) {
+            if (to === null) {
+              dropRelation(name, dropSchema?.[2]?.trim().toUpperCase() === 'CASCADE');
+            } else {
+              const renamed = movedName(name, { schema: to });
+              renameRelation(name, renamed);
+              if (becameScoped.delete(name)) {
+                becameScoped.add(renamed);
+              }
+            }
+          }
+          for (const [name, overloads] of [...routines].filter(([each]) => inSchema(each, schema))) {
+            routines.delete(name);
+            if (to !== null) {
+              routines.set(movedName(name, { schema: to }), overloads);
+            }
+          }
+        }
+        continue;
+      }
+      if (/^ALTER SCHEMA .* OWNER TO /i.test(masked)) {
+        continue;
+      }
+      if (MIGRATION_STATEMENT.dropOwned.test(masked)) {
+        violations.push(
+          `${file.name}: DROP OWNED — which tables, policies and views it drops is not in the text; drop them by name`,
+        );
+        continue;
+      }
+      const imported = MIGRATION_STATEMENT.importForeignSchema.exec(masked);
+      if (imported !== null) {
+        const schema = sqlObjectName(imported[2] ?? '');
+        const names = splitTopLevelCommas(imported[1] ?? '');
+        if (names.length === 0) {
+          violations.push(
+            `${file.name}: IMPORT FOREIGN SCHEMA without LIMIT TO — which foreign tables it creates is not in the text; name them with LIMIT TO (…)`,
+          );
+        }
+        for (const name of names) {
+          const table = movedName(sqlObjectName(name), { schema });
+          dropRelation(table, false);
+          states.set(table, { ...fresh(false), foreign: true });
+          if (unparsedTable(table, 'IMPORT FOREIGN SCHEMA', 'its columns are on the foreign server')) {
+            markScoped(table);
+          }
+        }
         continue;
       }
       const grantedRoutine = MIGRATION_STATEMENT.grantRoutine.exec(masked);
@@ -616,8 +1020,19 @@ export function migrationScopeViolations(
         const granted = (grant[1] ?? '').split(',').map((role) => sqlObjectName(role.trim()));
         for (const role of granted.filter((candidate) => forbiddenRoles.has(candidate))) {
           violations.push(
-            `${file.name}: GRANT ${role} — membership in the cross-scope access role or in a server file access role removes isolation with one command`,
+            `${file.name}: GRANT ${role} — membership in the cross-scope access role, in a server file access role or in pg_read_all_data (it reads pg_statistic, with values of all scopes) removes isolation with one command`,
           );
+        }
+        continue;
+      }
+      const renamedRole = MIGRATION_STATEMENT.renameRole.exec(masked);
+      if (renamedRole !== null) {
+        const [from, to] = [sqlObjectName(renamedRole[1] ?? ''), sqlObjectName(renamedRole[2] ?? '')];
+        for (const policy of [...policies.values()].flatMap((onTable) => [...onTable.values()])) {
+          if (policy.form !== null) {
+            const roles = policy.form.roles.map((role) => (role === from ? to : role));
+            policy.form = { ...policy.form, roles };
+          }
         }
         continue;
       }
@@ -636,7 +1051,7 @@ export function migrationScopeViolations(
             MIGRATION_STATEMENT.roleMembers.test(rest.replace(MIGRATION_STATEMENT.roleInRole, '')));
         for (const role of [...joins, ...(membersOfForbidden ? [created] : [])]) {
           violations.push(
-            `${file.name}: membership in ${role} (CREATE ROLE … IN ROLE / ROLE, ALTER GROUP … ADD USER) — the cross-scope access role or a server file access role removes isolation with one command`,
+            `${file.name}: membership in ${role} (CREATE ROLE … IN ROLE / ROLE, ALTER GROUP … ADD USER) — the cross-scope access role, a server file access role or pg_read_all_data removes isolation with one command`,
           );
         }
       }
@@ -657,78 +1072,162 @@ export function migrationScopeViolations(
       const createdRoutine = MIGRATION_STATEMENT.createRoutineName.exec(masked);
       if (createdRoutine !== null) {
         const name = sqlObjectName(createdRoutine[1] ?? '');
-        const declared = MIGRATION_STATEMENT.routineLanguage.exec(masked);
-        const language = (
-          declared?.[1] ??
-          (declared === null && /\bBEGIN ATOMIC\b/i.test(masked)
-            ? 'sql'
-            : (/\bLANGUAGE '([A-Za-z_][A-Za-z0-9_]*)'/i.exec(text)?.[1] ?? ''))
-        ).toLowerCase();
-        const definer = MIGRATION_STATEMENT.securityDefiner.test(masked);
-        const touchesScope = refersToScope(text);
-        routines.set(name, {
-          definer,
-          touchesScope,
-          opaque: !['sql', 'plpgsql'].includes(language) || MIGRATION_STATEMENT.dynamicSql.test(text),
-          names: [...new Set((text.match(anyName) ?? []).map(sqlObjectName))].filter(
-            (other) => other !== name,
-          ),
-          file: file.name,
-          reported: definer && touchesScope,
+        const facts = routineFacts({ text, masked }, name, createdRoutine[0].length, file.name);
+        const kept = (routines.get(name) ?? []).filter(
+          (overload) =>
+            !(/^CREATE OR REPLACE /i.test(masked) && sameArguments(overload.arguments, facts.arguments)),
+        );
+        routines.set(name, [...kept, facts]);
+        leakproof(file.name, name, masked);
+        continue;
+      }
+      const createIndex = MIGRATION_STATEMENT.createUniqueIndex.exec(masked);
+      if (createIndex !== null) {
+        const columns = splitTopLevelCommas(createIndex[3] ?? '').map((column) =>
+          sqlObjectName(MIGRATION_STATEMENT.columnName.exec(column)?.[1] ?? ''),
+        );
+        addKey(sqlObjectName(createIndex[2] ?? ''), {
+          name: createIndex[1] === undefined ? null : sqlObjectName(createIndex[1]),
+          kind: 'index',
+          columns,
         });
-        if (definer && touchesScope) {
-          violations.push(
-            `${file.name}: a SECURITY DEFINER function over a scope table — it runs with the rights of the owner, who does not pass the policies`,
-          );
+        continue;
+      }
+      const dropIndex = MIGRATION_STATEMENT.dropIndex.exec(masked);
+      if (dropIndex !== null) {
+        for (const raw of dropIndex[1]?.match(anyName) ?? []) {
+          const name = nameParts(raw).at(-1);
+          for (const [key] of [...uniqueKeys].filter(
+            ([, entry]) => entry.kind === 'index' && entry.name === name,
+          )) {
+            dropKey(key, dropIndex[2] !== undefined);
+          }
+        }
+        continue;
+      }
+      const createTrigger = MIGRATION_STATEMENT.createTrigger.exec(masked);
+      if (createTrigger !== null) {
+        const [name, table] = [sqlObjectName(createTrigger[1] ?? ''), sqlObjectName(createTrigger[3] ?? '')];
+        const events = createTrigger[2]?.toUpperCase().match(/\b(?:INSERT|UPDATE|DELETE|TRUNCATE)\b/g) ?? [];
+        triggers.set(keyOf(table, name), {
+          table,
+          name,
+          events,
+          routine: sqlObjectName(createTrigger[4] ?? ''),
+        });
+        continue;
+      }
+      const dropTrigger = MIGRATION_STATEMENT.dropTrigger.exec(masked);
+      if (dropTrigger !== null) {
+        triggers.delete(keyOf(sqlObjectName(dropTrigger[2] ?? ''), sqlObjectName(dropTrigger[1] ?? '')));
+        continue;
+      }
+      const alterTrigger = MIGRATION_STATEMENT.alterTrigger.exec(masked);
+      if (alterTrigger !== null) {
+        const table = sqlObjectName(alterTrigger[2] ?? '');
+        const key = keyOf(table, sqlObjectName(alterTrigger[1] ?? ''));
+        const trigger = triggers.get(key);
+        if (trigger !== undefined) {
+          const name = sqlObjectName(alterTrigger[3] ?? '');
+          triggers.delete(key);
+          triggers.set(keyOf(table, name), { ...trigger, name });
         }
         continue;
       }
       const droppedRoutines = MIGRATION_STATEMENT.dropRoutine.exec(masked);
       if (droppedRoutines !== null) {
-        for (const name of (droppedRoutines[1] ?? '').replace(/\([^)]*\)/g, '').split(',')) {
-          routines.delete(sqlObjectName(name.trim()));
+        for (const item of splitTopLevelCommas(droppedRoutines[2] ?? '')) {
+          const [, raw = '', rest = ''] = MIGRATION_STATEMENT.routineName.exec(item) ?? [];
+          const name = sqlObjectName(raw);
+          const overloads = routines.get(name) ?? [];
+          const list = parenthesizedBody(rest)?.body ?? null;
+          const gone = matchingOverloads(overloads, list, droppedRoutines[1] !== undefined) ?? [];
+          const left = overloads.filter((overload) => !gone.includes(overload));
+          routines.set(name, left);
+          if (left.length === 0) {
+            for (const [key] of [...triggers].filter(([, trigger]) => trigger.routine === name)) {
+              triggers.delete(key);
+            }
+          }
         }
         continue;
       }
-      const renamedRoutine = MIGRATION_STATEMENT.alterRoutineRename.exec(masked);
-      if (renamedRoutine !== null) {
-        const from = sqlObjectName(renamedRoutine[1] ?? '');
-        const routine = routines.get(from);
-        routines.delete(from);
-        if (routine !== undefined) {
-          routines.set(sqlObjectName(renamedRoutine[2] ?? ''), routine);
-        }
-        continue;
-      }
-      const ownerChange = MIGRATION_STATEMENT.alterRoutineOwner.exec(masked);
-      if (ownerChange !== null) {
-        const name = sqlObjectName(ownerChange[1] ?? '');
-        const routine = routines.get(name);
-        if (routine === undefined) {
-          violations.push(
-            `${file.name}: ALTER FUNCTION ${name} OWNER TO — the function was not created in these migrations: whether it runs with owner rights over scope data cannot be determined`,
+      const alterRoutine = MIGRATION_STATEMENT.alterRoutine.exec(masked);
+      if (alterRoutine !== null) {
+        const name = sqlObjectName(alterRoutine[1] ?? '');
+        const list = parenthesizedBody(alterRoutine[2] ?? '');
+        const action = list?.rest ?? alterRoutine[2] ?? '';
+        const overloads = routines.get(name) ?? [];
+        const matching = matchingOverloads(overloads, list?.body ?? null);
+        // Which overload is not known: a change that widens access is taken for all of them, one that narrows it for none.
+        const affected = matching ?? overloads;
+        const renamed = MIGRATION_STATEMENT.renameTable.exec(action);
+        const moved = MIGRATION_STATEMENT.setSchema.exec(action);
+        if (renamed !== null || moved !== null) {
+          const to = movedName(name, {
+            name: renamed === null ? undefined : sqlObjectName(renamed[1] ?? ''),
+            schema: moved === null ? undefined : sqlObjectName(moved[1] ?? ''),
+          });
+          routines.set(
+            name,
+            matching === null ? overloads : overloads.filter((overload) => !matching.includes(overload)),
           );
-        } else if (routine.definer && routineReach(routines, name) !== null) {
-          violations.push(
-            `${file.name}: ALTER FUNCTION ${name} OWNER TO — a SECURITY DEFINER function touches a scope table: the new owner decides whether it passes the policies`,
-          );
+          routines.set(to, [...(routines.get(to) ?? []), ...affected]);
+          for (const [key, trigger] of [...triggers].filter(([, { routine }]) => routine === name)) {
+            triggers.set(key, { ...trigger, routine: to });
+          }
+        } else if (MIGRATION_STATEMENT.routineOwner.test(action)) {
+          if (affected.length === 0) {
+            violations.push(
+              `${file.name}: ALTER FUNCTION ${name} OWNER TO — the function was not created in these migrations: whether it runs with owner rights over scope data cannot be determined`,
+            );
+          } else if (
+            affected.some(
+              (routine) =>
+                routine.definer &&
+                routineReach(routines, name, routine, nextRoutines, routineTouches) !== null,
+            )
+          ) {
+            violations.push(
+              `${file.name}: ALTER FUNCTION ${name} OWNER TO — a SECURITY DEFINER function touches a scope table: the new owner decides whether it passes the policies`,
+            );
+          }
+        } else if (MIGRATION_STATEMENT.securityDefiner.test(action)) {
+          if (affected.length === 0) {
+            violations.push(
+              `${file.name}: ALTER … SECURITY DEFINER of ${name} — the function body is not visible here; a function with owner rights bypasses the scope RLS`,
+            );
+          }
+          for (const routine of affected) {
+            routine.definer = true;
+            routine.file = file.name;
+          }
+        } else if (MIGRATION_STATEMENT.securityInvoker.test(action)) {
+          for (const routine of matching ?? []) {
+            routine.definer = false;
+          }
+        } else {
+          for (const routine of affected) {
+            routine.names = withPathSchemas(routine.names, searchPathSchemas(text));
+          }
+          leakproof(file.name, name, action);
         }
         continue;
       }
-      if (MIGRATION_STATEMENT.alterRoutine.test(masked) && MIGRATION_STATEMENT.securityDefiner.test(masked)) {
+      if (MIGRATION_STATEMENT.protectionHead.test(masked)) {
         violations.push(
-          `${file.name}: ALTER … SECURITY DEFINER — the function body is not visible here; a function with owner rights bypasses the scope RLS`,
+          `${file.name}: the gate did not read the statement "${masked.slice(0, 80)}" — whether it changes the scope protection cannot be determined`,
         );
       }
     }
     for (const [table, state] of states) {
-      if (!state.scoped) {
+      if (!state.scoped || state.foreign) {
         continue;
       }
       const missing = [
         state.rls ? null : 'ENABLE ROW LEVEL SECURITY',
         state.force ? null : 'FORCE ROW LEVEL SECURITY',
-        state.policy ? null : `policy ${scope.policyName}`,
+        state.policy ? null : `policy ${scope.policyName}${wrongPolicy(table)}`,
       ].filter((item): item is string => item !== null);
       if (missing.length === 0) {
         state.protectedOnce = true;
@@ -765,15 +1264,45 @@ export function migrationScopeViolations(
     return parent === undefined || depth > 32 ? table : rootOf(parent, depth + 1);
   };
   for (const table of scopedTables) {
+    if (states.get(table)?.foreign === true) {
+      if (Object.hasOwn(notScoped, table)) {
+        usedNotScoped.add(table);
+      } else {
+        violations.push(
+          `${table}: a foreign table with the column ${scope.column} — it has no RLS, the rows of all scopes are read under the rights of the user mapping`,
+        );
+      }
+      continue;
+    }
     if (!scope.tables.includes(rootOf(table))) {
-      violations.push(`${table}: the column ${scope.column} exists, but the table is not in the scope list`);
+      violations.push(
+        `${table}: the column ${scope.column} exists, but the table is not in the scope list; add it, or, for a table that is read before the scope is known (memberships of a user), name the column otherwise`,
+      );
+    }
+    const { rls, force, policy } = states.get(table) ?? fresh(true);
+    if (
+      scope.maintenanceRole !== null &&
+      rls &&
+      force &&
+      policy &&
+      policies.get(table)?.has(scope.maintenancePolicyName) !== true
+    ) {
+      violations.push(
+        `${table}: no policy ${scope.maintenancePolicyName} by the end of the migrations — the role ${scope.maintenanceRole} sees no rows there, and the startup check refuses it; add the output of scopePolicySql(scope, { policies: 'maintenance' })`,
+      );
     }
   }
   for (const [table, onTable] of policies) {
     if (!isScoped(table)) {
       continue;
     }
-    for (const [name, { form, file }] of onTable) {
+    for (const [name, { form, file, altered }] of onTable) {
+      const problems = name === scope.policyName ? isolationProblems(form) : [];
+      if (problems.length > 0) {
+        violations.push(
+          `${file}: the policy ${name} on ${table}${altered ? ' after ALTER POLICY' : ''} is not the right one: ${problems.join('; ')}; replace it by the output of scopePolicySql`,
+        );
+      }
       if (name === scope.policyName || form?.permissive === false) {
         continue;
       }
@@ -803,22 +1332,24 @@ export function migrationScopeViolations(
     }
   }
   for (const [name, relation] of derived) {
-    if (relation.kind === 'matview') {
-      if (Object.hasOwn(notScoped, name)) {
-        usedNotScoped.add(name);
-      } else {
-        violations.push(
-          `${relation.file}: the materialized view ${name} over scope data — it has no RLS, REFRESH stores the rows visible to whoever refreshed it, for everyone`,
-        );
-      }
-    } else if (!relation.invoker) {
+    if ((relation.kind === 'view' && relation.invoker) || !touchesScope(relation.names, new Set([name]))) {
+      continue;
+    }
+    if (Object.hasOwn(notScoped, name)) {
+      usedNotScoped.add(name);
+    } else {
       violations.push(
-        `${relation.file}: the view ${name} over scope data without security_invoker = true — the policies are applied to its owner`,
+        relation.kind === 'matview'
+          ? `${relation.file}: the materialized view ${name} over scope data — it has no RLS, REFRESH stores the rows visible to whoever refreshed it, for everyone`
+          : `${relation.file}: the view ${name} over scope data without security_invoker = true — the policies are applied to its owner`,
       );
     }
   }
-  violations.push(...definerViolations(routines));
+  violations.push(...definerViolations(routines, nextRoutines, routineTouches, notScoped, usedNotScoped));
   for (const rule of rules.values()) {
+    if (!touchesScope([rule.table, ...rule.names])) {
+      continue;
+    }
     violations.push(
       `${rule.file}: the rule ${rule.name} on ${rule.table} concerns scope data — it runs with the rights of the table owner; replace it with a trigger`,
     );
@@ -828,12 +1359,17 @@ export function migrationScopeViolations(
       continue;
     }
     const position = key.columns.indexOf(scope.column);
+    // Unknown at the key: a table that references itself, or a parent whose primary key was declared after it was read.
     const referenced = key.referencedColumns ?? primaryKeys.get(key.references) ?? null;
     if (referenced === null || position === -1 || referenced[position] !== scope.column) {
       violations.push(
         `${key.file}: the foreign key ${key.name} ${key.table} → ${key.references} without a pair of ${scope.column} columns` +
           `${referenced === null ? ' (the parent columns are not given, the parent primary key is unknown)' : ''} — the key check and cascades go past RLS; ` +
           `key (${scope.column}, …) REFERENCES ${key.references} (${scope.column}, …)`,
+      );
+    } else if (key.cleared.includes(scope.column)) {
+      violations.push(
+        `${key.file}: the foreign key ${key.name} ${key.table} → ${key.references} sets ${scope.column} to NULL or to its default — the rows leave their scope; name the other columns: SET NULL (…), Postgres 15+`,
       );
     }
   }

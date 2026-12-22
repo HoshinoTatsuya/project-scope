@@ -1,16 +1,20 @@
+import type { DefinerCause } from './definer-cause.type';
+
 /** A routine or a user mapping through which the session gets out from under the scope policies. */
 export interface OwnerRightsFacts {
   /** `routine` is a function or a procedure (`regprocedure`), `mapping` is a user mapping. */
-  kind: 'routine' | 'mapping';
+  readonly kind: 'routine' | 'mapping';
   /** The function signature or the foreign server name. */
-  name: string;
+  readonly name: string;
   /** The function owner or the mapping role (`PUBLIC`). */
-  owner: string;
+  readonly owner: string;
   /** How the session reaches it: `execute`, `trigger`, `event-trigger`. */
-  paths: string[];
-  /** SECURITY DEFINER, and the owner bypasses the scope policies. */
-  definer: boolean;
+  readonly paths: readonly string[];
+  /** SECURITY DEFINER that leads past the scope policies: how exactly; null means it does not. */
+  readonly definer: DefinerCause | null;
+  /** A trigger function that a foreign key action runs as the table owner, and that leads past the policies. */
+  readonly cascade: { readonly cause: DefinerCause; readonly chain: string } | null;
   /** The definition sets the scope or reason parameter (`proconfig`). */
-  sets_scope: boolean;
-  leakproof: boolean;
+  readonly sets_scope: boolean;
+  readonly leakproof: boolean;
 }

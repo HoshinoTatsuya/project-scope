@@ -46,6 +46,9 @@ describe('scopePolicySql', () => {
 
   it('an empty list and an invalid name are a refusal', () => {
     expect(() => scopePolicySql(scope, { tables: [] })).toThrow('is empty');
-    expect(() => scopePolicySql(scope, { tables: ['items; DROP TABLE x'] })).toThrow('in lower case');
+    expect(() => scopePolicySql(scope, { policy: 'maintenance' } as object)).toThrow('unknown key "policy"');
+    expect(() => scopePolicySql(scope, { tables: ['items; DROP TABLE x'] })).toThrow(
+      'must be a name or schema.name',
+    );
   });
 });

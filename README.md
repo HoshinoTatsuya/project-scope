@@ -42,7 +42,7 @@ Not on drizzle, or not on Node? The same check runs as a command against the dat
 
 ```sh
 # DATABASE_URL: the application role's login without the password; PGPASSWORD from your secret store
-npx @hoshinotatsuya/project-scope@0.6.2 check --config scope.json --sarif-file project-scope.sarif
+npx @hoshinotatsuya/project-scope@0.7.0 check --config scope.json --sarif-file project-scope.sarif
 # exit 0 ready, 10 findings, 11 could not determine, 3 cannot connect, 2 wrong call
 ```
 
@@ -118,13 +118,14 @@ superuser rights that owns the tables (the strictest layout).
    ([`catalog.db.spec.ts`](src/ready/catalog.db.spec.ts)).
 
 The full list of startup checks is the [`assertScopeReady`](#assertscopereadypool-scope--timeoutms-canonicalfrom---promisevoid)
-table below; the [coverage gate](#gate-entries-gate-and-gatejest) finds the same mistakes in the schema and the
-migrations before they reach a database.
+table below. The [coverage gate](#gate-entries-gate-and-gatejest) finds most of these mistakes in the schema and the
+migrations before they reach a database, but it reads text: [some of them](#what-only-the-startup-check-knows) only the
+startup check knows. In CI run both: the gate, and `project-scope check` against a database built from the migrations.
 
 ## What it does
 
 - Generates the migration SQL for each scope table: ENABLE + FORCE RLS, a policy with `USING` and `WITH CHECK`,
-  an optional maintenance-role policy, `REVOKE TRUNCATE` ([`scopePolicySql`](#scopepolicysqlscope--tables---string),
+  an optional maintenance-role policy, `REVOKE TRUNCATE` ([`scopePolicySql`](#scopepolicysqlscope--tables-policies---string),
   [`scopePgPolicies`](#scopepgpoliciesscope-entry-drizzle--pgpolicy) for drizzle-kit).
 - Runs your drizzle work with the tenant set for that transaction only, refuses conflicting nested scopes and a
   context changed inside the work ([`withScope`](#withscopedb-scope-scopeid-work-options--promiset)).
@@ -133,7 +134,7 @@ migrations before they reach a database.
 - Checks the catalog at startup and refuses with every problem it finds, never "ready" when it could not tell
   ([`assertScopeReady`](#assertscopereadypool-scope--timeoutms-canonicalfrom---promisevoid)).
 - Runs the same check without drizzle and without your code: over one session of any driver
-  ([`checkScopeCatalog`](#checkscopecatalogsession-scope--timeoutms-referencesession-signal---promisescopecheckreport),
+  ([`checkScopeCatalog`](#checkscopecatalogsession-scope--timeoutms-referencesession-signal-singleconnection---promisescopecheckreport),
   entry `/check`, no package dependencies), and as the `project-scope check` command with JSON and SARIF reports
   for CI ([CLI](#cli-project-scope-check)).
 - Checks the drizzle schema and every migration in CI: each table with the scope column is listed and protected
@@ -147,11 +148,11 @@ migrations before they reach a database.
 
 - [Overview](#overview) · [Install](#install) · [Quick start](#quick-start) · [CLI](#cli-project-scope-check)
 - [API](#api): [`defineProjectScope`](#defineprojectscopeoptions--projectscope),
-  [`scopePolicySql`](#scopepolicysqlscope--tables---string), [`scopePgPolicies`](#scopepgpoliciesscope-entry-drizzle--pgpolicy),
+  [`scopePolicySql`](#scopepolicysqlscope--tables-policies---string), [`scopePgPolicies`](#scopepgpoliciesscope-entry-drizzle--pgpolicy),
   [`withScope`](#withscopedb-scope-scopeid-work-options--promiset),
   [`withCrossScope`](#withcrossscopedb-scope--reason--work-options--promiset),
   [`assertScopeReady`](#assertscopereadypool-scope--timeoutms-canonicalfrom---promisevoid),
-  [`checkScopeCatalog`](#checkscopecatalogsession-scope--timeoutms-referencesession-signal---promisescopecheckreport),
+  [`checkScopeCatalog`](#checkscopecatalogsession-scope--timeoutms-referencesession-signal-singleconnection---promisescopecheckreport),
   [gate](#gate-entries-gate-and-gatejest), [errors](#errors)
 - [Guarantees and limits](#guarantees-and-limits) · [Failure behavior](#failure-behavior) · [Cost](#cost) ·
   [Adopting existing tables](#adopting-existing-tables)
@@ -203,7 +204,7 @@ dependencies), `/drizzle` (drizzle-kit policies), `/gate` (gate functions, loads
 `project-scope`. CommonJS with ESM type declarations; checked with `commonjs`, `node16`, `nodenext` and `bundler`
 resolution.
 
-Only the check (a Prisma, Kysely or non-Node project): `npx @hoshinotatsuya/project-scope@0.6.2 check …` needs no
+Only the check (a Prisma, Kysely or non-Node project): `npx @hoshinotatsuya/project-scope@0.7.0 check …` needs no
 install; for the in-process API `pnpm add @hoshinotatsuya/project-scope pg` is enough. drizzle-orm and pg-runtime
 are optional peers: a package manager no longer warns when a drizzle project forgets pg-runtime, and importing the
 root entry without it fails at load and names it.
@@ -452,12 +453,13 @@ catalog agrees with whatever the catalog is. A table with the scope column outsi
 - No output carries the password: every text — results, diagnostics, driver errors, `--debug` stacks, report
   files — passes one scrubber that removes the whole URL, the password as written, percent-decoded, re-encoded and
   JSON-escaped (and the part after every `@`, for a password with an unencoded `@`), `password`/`sslpassword` query
-  values and `PGPASSWORD`; JSON documents and JSON log lines are scrubbed before they are serialised. Host, port, database and user are printed (they answer
-  "which database did it check"; the server names them in its own errors). A very short password garbles the text
+  values and `PGPASSWORD`; JSON documents and JSON log lines are scrubbed before they are serialised. Host, port, database and user are printed as the
+  driver uses them, with the query of the URL and the `PG*` variables (they answer "which database did it check";
+  the server names them in its own errors). A very short password garbles the text
   where it matches.
 - Connecting is retried up to `--connect-timeout-ms` (a CI service container may still be starting) only for
-  transient causes: DNS, a closed port, no answer, a server starting up, too many connections. A wrong password, a
-  missing database and a TLS error stop at once, with the cause in `error.reason` (`auth`, `database-missing`,
+  transient causes: DNS, a closed port, no answer, a server starting up, too many connections. A wrong or missing password,
+  no `CONNECT` privilege, a missing database, a TLS error and an unreadable certificate file stop at once, with the cause in `error.reason` (`auth`, `database-missing`,
   `tls`, `dns`, `refused`, `timeout`). node-postgres 8 reads `sslmode=require` as `verify-full`: the certificate
   must verify (give `sslrootcert`), or use `uselibpqcompat=true&sslmode=require` for libpq's meaning.
 
@@ -476,13 +478,14 @@ write): give a primary of the same database in another variable, `--reference-ur
 | 10 | `findings` | not ready: at least one finding other than `undetermined` (or a warning, with `--fail-on-warnings`) |
 | 11 | `undetermined` | could not determine (no `TEMP` privilege, a query failed, the ceiling): a failure, not a pass |
 | 3 | `connect` | cannot connect within `--connect-timeout-ms`, or a wrong password, a missing database, TLS |
-| 8 | `interrupted` | SIGINT or SIGTERM: the check stopped, the connection was dropped (a second signal drops it at once) |
+| 8 | `interrupted` | SIGINT or SIGTERM: a connection attempt or the check stopped, the connection was dropped (a second signal drops it at once) |
 | 2 | `usage` | wrong flags, scope, environment, Node below 24, the `pg` package missing (for `check`), a report path that cannot be written or is a directory; nothing was contacted |
 | 1 | `internal` | a bug in the tool; also Node's own code for a crash |
 <!-- /exit-codes -->
 
 1 is not "findings" (as it is in some linters): Node exits with 1 on an uncaught exception, and a gate whose
-findings code is the crash code cannot tell "found problems" from "the checker broke".
+findings code is the crash code cannot tell "found problems" from "the checker broke". A reader that closes the
+pipe early (`| head -1`) does not change the code.
 
 **Output.** The result goes to stdout: text by default, `--format json` (the same document as `--json-file`), or
 `--format sarif` (as `--sarif-file`). Diagnostics go to stderr (`--log-format json` for log shippers). In JSON and
@@ -549,7 +552,7 @@ jobs:
           DATABASE_URL: postgres://postgres:ci-only@localhost:5432/postgres
       - name: Check isolation as the application role
         run: >-
-          npx --yes @hoshinotatsuya/project-scope@0.6.2 check
+          npx --yes @hoshinotatsuya/project-scope@0.7.0 check
           --config scope.json
           --json-file project-scope.json
           --sarif-file project-scope.sarif
@@ -570,7 +573,7 @@ jobs:
           path: project-scope.json
 ```
 
-**Without a Node project** (Python, Go, Prisma on another runtime): `npx --yes @hoshinotatsuya/project-scope@0.6.2`
+**Without a Node project** (Python, Go, Prisma on another runtime): `npx --yes @hoshinotatsuya/project-scope@0.7.0`
 needs only Node 24 (`actions/setup-node`); it installs the package and `pg`, nothing of drizzle (the consumer
 matrix runs the bin with only `pg` next to it; without `pg`, `check` is exit 2 naming it, and `policies` runs). In
 a Node project with the package installed:
@@ -594,11 +597,15 @@ Tables, columns and roles are plain identifiers in any case (`"Document"`, `"pro
 quotes them, the name you give is the exact name in the database. The returned scope also carries the derived
 `policyName`, `maintenancePolicyName` and `reasonSetting` (`<setting>_cross_reason`).
 
-### `scopePolicySql(scope, { tables? })` → `string`
+### `scopePolicySql(scope, { tables?, policies? })` → `string`
 
 DDL for a migration: for every table (or only `tables`, e.g. a new table or partition) ENABLE + FORCE RLS, the
 scope policy, the maintenance policy (with `maintenanceRole`) and REVOKE TRUNCATE. `scopePredicateSql(scope)` is
 the bare predicate.
+
+A maintenance role added to a scope that is already protected needs its policies only:
+`scopePolicySql(scope, { policies: 'maintenance' })`, in the CLI `policies --maintenance-only`. The full text would fail
+with "policy already exists". An unknown option is refused, as it is in `defineProjectScope`.
 
 ### `scopePgPolicies(scope)` (entry `/drizzle`) → `PgPolicy[]`
 
@@ -615,14 +622,19 @@ Runs `work(tx, client)` in a transaction with `set_config(setting, id, true)` (t
   messages;
 - the context must be unchanged at the end of the work, and no cross-scope reason may be set — otherwise
   `ScopeConflictError` and rollback; session values of both settings are reset before COMMIT;
+- deferred constraints and constraint triggers run at the end of the work (`SET CONSTRAINTS ALL IMMEDIATE`, in the
+  same message as the context check), under the scope's context: at COMMIT the context would already be gone and a
+  trigger would see zero rows. Their error arrives before COMMIT, and `statementTimeoutMs` applies to them;
+- a nested call that starts after the work has returned (a forgotten `await`) is refused with
+  `TransactionClientMisuseError` of pg-runtime;
 - a nested `withScope` of the same scope and value on the same pool is a savepoint; another value, another scope
   on the same pool or a cross-scope frame — `ScopeConflictError`. Nested calls started together (`Promise.all`) are
   safe only with pg-runtime 0.14.1 or later, which runs them one after another: with earlier versions the rollback of
   one erases what its neighbour wrote and reported as done;
 - without a pooler the connection is fully cleaned after the transaction (`resetSession` of pg-runtime);
 - `options` are the `transactionKeepingFailure` options of pg-runtime (`statementTimeoutMs`, `retry`,
-  `transactionPooler`, `localSettings`, …) except `nested`; `resetSession` may only be `true`; `localSettings` may
-  not contain the scope settings or a role change.
+  `transactionPooler`, `localSettings`, …) except `nested`; `resetSession` may only be `true`; `localSettings` is a
+  plain object and may not contain the scope settings or a role change.
 
 **Authorization stays yours:** check that the user may access `scopeId` before calling `withScope`. Per-user rules
 can go on top of the scope policy as `AS RESTRICTIVE` policies (with the user in another transaction setting, for
@@ -670,30 +682,42 @@ detail }[]`):
 
 | Code (`SCOPE_PROBLEM`) | What is wrong |
 |---|---|
-| `superuser`, `bypass-rls` | the current or login role bypasses RLS entirely |
-| `escalation` | REPLICATION, CREATEROLE below PostgreSQL 16, membership in such roles or in the server-file roles, EXECUTE on server-file functions |
+| `superuser`, `bypass-rls` | the current or login role bypasses RLS entirely, or the maintenance role does (its policy would mean nothing) |
+| `escalation` | REPLICATION, CREATEROLE below PostgreSQL 16, membership in such roles or in the server-file roles, EXECUTE on server-file functions, reading `pg_statistic` (it holds column values of all scopes; `pg_read_all_data` gives it) |
 | `maintenance-role`, `member-of-maintenance-role` | the pool runs as the maintenance role, or the app role is its member |
 | `context-outside-transaction` | the scope setting (or the reason) is set at session, role or database level |
 | `table-missing`, `column-mismatch` | a listed table or its column is missing or of another type |
 | `nondeterministic-collation` | the scope column uses a nondeterministic collation (`acme` = `ACME`) |
 | `rls-disabled`, `rls-not-forced`, `owner-without-force` | RLS off, or without FORCE |
-| `policy-missing`, `policy-mismatch`, `foreign-policy` | the scope policy is missing or different, or another permissive policy applies to the role |
+| `policy-missing`, `policy-mismatch`, `foreign-policy` | the scope policy or the maintenance policy is missing or different, or another permissive policy applies to the role |
 | `truncate-privilege` | the session role may TRUNCATE a scope table |
 | `unlisted-table` | a table with the scope column that is neither listed nor a partition/descendant of a listed one |
 | `materialized-view`, `view-not-invoker` | a materialized view over scope data; a view without `security_invoker = true` not owned by the session role |
 | `inheritance-ancestor` | an accessible inheritance ancestor without the scope column |
-| `foreign-key-across-scopes` | a foreign key to a scope table without the scope column pair; a cascade from a shared table the session can modify |
+| `foreign-key-across-scopes` | a foreign key to a scope table without the scope column pair; a cascade from a shared table the session can modify, also through a chain of keys; `SET NULL` or `SET DEFAULT` that moves a row out of its scope |
 | `rewrite-rule` | a rule on scope data |
-| `security-definer`, `routine-sets-scope`, `leakproof-function`, `user-mapping` | owner-rights code, functions setting the scope, LEAKPROOF outside `pg_catalog`, foreign-server mappings |
+| `security-definer`, `routine-sets-scope`, `leakproof-function`, `user-mapping` | owner-rights code the session can reach (also through a trigger or a chain of views and functions), functions setting the scope, LEAKPROOF outside `pg_catalog`, foreign-server mappings |
+| `trigger-in-cascade` | a foreign key action (`CASCADE`, `SET NULL`, `SET DEFAULT`) fires a `BEFORE` row trigger whose code names scope data or cannot be read: inside it FORCE is off |
 | `undetermined` | the check could not run or did not finish within `timeoutMs` — a refusal, never "ready" |
+
+`security-definer` follows the code of such a function: what it calls, the triggers it fires, and the relations it names
+that only the owner may read. Names are looked up in the text of the body, so a name in a comment counts too, and a body
+with dynamic SQL or in a language other than `sql` and `plpgsql` is taken to name everything.
+
+A partition that no role of the session may touch directly is not judged: its rows are reached through the parent, under
+the parent's policy. If the application role owns the tables, whoever creates partitions on a schedule (pg_partman, a cron
+job) must also run `scopePolicySql(scope, { tables: [partition] })`, or the next start is refused.
+
+Behind a transaction-mode pooler the check works through the pool, but it reads the session settings of the server
+connection it was given, not of every connection the pooler holds. A setting left by a stray `SET` on another one is not seen.
 
 `timeoutMs` defaults to 30 000. The policy reference is built by the server itself in a rolled-back `READ WRITE`
 transaction on a temporary table (needs `TEMP` on the database); a hot standby cannot write — pass
 `canonicalFrom: primaryPool`. The same check runs over any driver
-([`checkScopeCatalog`](#checkscopecatalogsession-scope--timeoutms-referencesession-signal---promisescopecheckreport))
+([`checkScopeCatalog`](#checkscopecatalogsession-scope--timeoutms-referencesession-signal-singleconnection---promisescopecheckreport))
 and from CI ([CLI](#cli-project-scope-check)); all three give the same problems.
 
-### `checkScopeCatalog(session, scope, { timeoutMs?, referenceSession?, signal? })` → `Promise<ScopeCheckReport>`
+### `checkScopeCatalog(session, scope, { timeoutMs?, referenceSession?, signal?, singleConnection? })` → `Promise<ScopeCheckReport>`
 
 The same check as `assertScopeReady` (one implementation; `assertScopeReady` is its pool front door, and a spec
 asserts that both answer the same list on the same databases), over **one session of any driver**: an object with
@@ -733,7 +757,8 @@ export const checkIsolation = async (url: string): Promise<number> => {
   trusting it: the backend pid at the start and at the end, and `now()` in two consecutive statements (equal only
   inside one transaction). A pool that sends the calls to different connections, or a session inside the caller's
   transaction, is `undetermined` — and in the second case the check issues nothing else, so the caller's
-  transaction is not rolled back by it.
+  transaction is not rolled back by it. One client connection through a transaction-mode pooler moves between
+  backends: pass `singleConnection: true`, and the pids are not compared.
 - **Driver independence**: the values are text or null only (arrays go as text array literals, cast in SQL), and
   every fact query returns one text column of JSON. A spec runs the check with a node-postgres client whose type
   parsers return raw text for every type and gets the same answer as with the default parsers.
@@ -764,22 +789,51 @@ migration file name: reason }` (reasons ≥ 20 visible characters).
 
 What it enforces:
 
-- the selection did not degenerate (tables and migrations above the thresholds, scope tables found);
+- the selection did not degenerate: fewer tables than `minSchemaTables` or migrations than `minMigrations` (1 each by
+  default) is a violation of `evaluateScopeCoverage` itself; the jest gate also requires scope tables on both sides;
 - every drizzle table with the scope column is listed and every listed table has it (with drizzle `casing`);
 - the migration that gives a table the scope column also enables, forces and creates the exact scope policy, and
   later migrations never weaken it; at the end of history every listed table is protected;
-- no foreign permissive policies, materialized views or non-invoker views over scope data, rules, cross-scope
-  foreign keys, inheritance from tables without the column;
-- no data change of a forced scope table (`UPDATE`, `DELETE`, `MERGE` on it, an `INSERT` that reads it) in a
-  migration without a `dataMigrations` entry: after FORCE, a data migration run by the table owner or any other role
-  subject to the policies, without a scope context, changes or reads **zero rows and reports no error**. The reason
-  says how the file runs instead (under a role with `BYPASSRLS`, or with the context of each scope);
-- immediate violations: membership in the maintenance role or server-file roles, `BYPASSRLS`/`SUPERUSER`/
-  `REPLICATION`/`CREATEROLE`, `SECURITY DEFINER` over scope data, `search_path` changes, and SQL the parser would
-  read differently from the server (`ROLLBACK`, `standard_conforming_strings`, `UESCAPE`, …). "Cannot determine"
-  is a violation.
+- no foreign permissive policies, materialized views, foreign tables or non-invoker views over scope data, rules,
+  cross-scope foreign keys, inheritance from tables without the column, `SECURITY DEFINER` routines that touch scope
+  data. This is judged at the end of the history: a view, a rule or a routine may be older than the scope column of its
+  table, partitions get the column from their parent, and what was dropped is not judged;
+- no data change of a forced scope table (`UPDATE`, `DELETE`, `MERGE`) and no statement that keeps what it read there,
+  directly or through a view (a change of another table, `CREATE TABLE … AS`, `SELECT … INTO`, `CREATE` or `REFRESH
+  MATERIALIZED VIEW`, `COPY … TO`, `setval`), without a `dataMigrations` entry: after FORCE, a data migration run by the
+  table owner or any other role subject to the policies, without a scope context, changes or reads **zero rows and
+  reports no error**. A change of another table is not harmless then: in `DELETE FROM files WHERE id NOT IN (SELECT
+  file_id FROM items)` the list is empty, and every file is deleted. The reason says how the file runs instead (under a
+  role with `BYPASSRLS`, or with the context of each scope);
+- a policy is compared with the one the package builds, also in the form in which the server prints it (pg_dump,
+  drizzle-kit pull), and as the history leaves it: a policy replaced later is not judged, because applied migrations
+  cannot be edited;
+- immediate violations: membership in the maintenance role, the server-file roles or `pg_read_all_data`,
+  `BYPASSRLS`/`SUPERUSER`/`REPLICATION`/`CREATEROLE`, the scope setting stored in a role, a database or a routine, a
+  `LEAKPROOF` function, `search_path` changes, `DROP OWNED`, and SQL the parser would read differently from the server
+  (`ROLLBACK`, `standard_conforming_strings = off`, `UESCAPE`, …);
+- a statement that creates, alters or drops a table, a view, a policy, a rule, a routine or a schema in a wording the
+  gate does not know, and a text the server does not get as written: a `${…}` placeholder outside a string (pass the
+  text with the values in place), a psql meta-command. "Cannot determine" is a violation.
 
-Its limit: `DO $$…$$` bodies and dynamic SQL are not read — `assertScopeReady` finds their results in the catalog.
+`notScoped` takes what you have judged yourself, by name: a table whose columns the gate cannot read (`CREATE TABLE … AS`,
+`LIKE`, `OF`, `SELECT … INTO`) and that has no scope column; a view, a materialized view or a foreign table over scope
+data; a `SECURITY DEFINER` routine (one whose owner passes the policies, or whose dynamic SQL stays away from scope data).
+It does not take a table that has the scope column and is not in the scope list, and neither does the startup check. A
+table that is read before the scope is known, such as the memberships that say which projects a user has, needs another
+name for that column (`member_of`), and access rules of its own.
+
+#### What only the startup check knows
+
+The gate reads the text of migrations. It is there to catch a mistake, not an intent: SQL can be written so that a text
+check misses it, and `DO $$…$$` bodies and dynamic SQL are not read at all. The barrier is the startup check, which reads
+the catalog of the real database. The gate says nothing about:
+
+- privileges: `GRANT TRUNCATE` or `GRANT ALL` on a scope table, `SELECT` on `pg_statistic`, who owns the tables;
+- a cascade from a shared table to a scope table, and triggers that a foreign key action fires: both depend on
+  privileges and owners;
+- user mappings of foreign servers and event triggers;
+- what was changed by hand or by a tool outside the migrations, partitions created on a schedule among them.
 
 ### Errors
 
@@ -805,8 +859,12 @@ Guaranteed (each checked against a real server):
 - without a context a query on a scope table reads **zero rows** and every write is refused (`42501`);
 - the context is transaction-local: the next pool user (and a neighbour behind PgBouncer in transaction mode) never
   sees it; session-level leftovers of the work are reset before COMMIT;
-- the table owner does not bypass the policies (FORCE), TRUNCATE is revoked;
-- the maintenance role sees all scopes only without a context, and only it does.
+- the table owner does not bypass the policies (FORCE), TRUNCATE is revoked. PostgreSQL has one exception: inside a
+  foreign key action (`ON DELETE CASCADE` and the like) it switches FORCE off, and a `BEFORE` row trigger fired there reads
+  and changes the rows of every scope. Its unfiltered plan then stays in the connection and serves later direct statements
+  too, until the connection is closed. The startup check refuses such a trigger (`trigger-in-cascade`); make it `AFTER`;
+- the maintenance role sees all scopes only without a context, and only it does;
+- deferred constraint triggers of the work run under its scope, not after it.
 
 Not provided — by design:
 
@@ -822,6 +880,8 @@ Not provided — by design:
   the end of the work, not one changed and set back. Bind every value as a parameter; where SQL injection is the
   threat, a login role per scope with a policy on `current_user` is the model that SQL in the session cannot
   switch;
+- **dynamic SQL of the application role is not read**: where that role owns the tables, a function of its own can switch
+  the protection off and on again; the check sees the state between;
 - **a point-in-time check**: `assertScopeReady` judges the catalog at the moment it runs. A migration applied
   while the application runs (a plain view, `NO FORCE`, a `GRANT TRUNCATE`) is not seen until the next check: run
   it after every migration (a post-migration step such as `project-scope check` in the deploy pipeline, or the
@@ -839,8 +899,8 @@ Not provided — by design:
   tells a scope how many rows the others inserted: use uuid keys);
 - **FORCE applies to your data migrations too**: after `scopePolicySql`, an `UPDATE`, `DELETE` or backfill run by
   the table owner (or any role subject to the policies) without a scope context touches zero rows and reports no
-  error. Run data migrations under a role with `BYPASSRLS` (or per scope with its context) and check the row
-  counts; the gate flags such statements until the file is listed in `dataMigrations` with a reason;
+  error, and a statement that only reads the table finds it empty. Run data migrations under a role with `BYPASSRLS` (or
+  per scope with its context) and check the row counts; the gate flags such statements until the file is listed in `dataMigrations` with a reason;
 - behind PgBouncer in transaction mode temporary tables of the work must be `ON COMMIT DROP` (pg-runtime refuses
   other forms before sending);
 - your own `app.*` settings set with `SET` on connect are not restored after a scope transaction — set them in the
@@ -870,20 +930,21 @@ Apple M4, macOS 27.0.1, Docker 29.9.3, PostgreSQL 15.20 (`postgres:15-alpine` in
 busy: each script prints the load average before and after, and the numbers are ranges over three runs or rounds,
 not one.
 
-**One transaction** (2026-12-07, the package code of 0.4.2, which 0.5.0 keeps for `withScope`, pg-runtime 0.11.0).
+**One transaction** (2026-12-22, 0.7.0, pg-runtime 0.14.1).
 `withScope` makes more round trips than a transaction written by hand
 ([`bench/withscope-cost.cjs`](bench/withscope-cost.cjs), started by `scripts/with-postgres.sh`: one query of work,
 a drizzle `select` of 2 rows; one pool connection, no pooler in between; the round trips of one run counted at
 `pg`'s `Client#query`; the time of the whole transaction on the client, 2,000 runs after 200 warm-up runs, the
-variants interleaved; three runs, load average 5 to 12 at their start):
+variants interleaved; three runs, load average 7 to 9 at their start):
 
 | Transaction | Round trips | Median | p95 |
 |---|---|---|---|
-| by hand: drizzle's `db.transaction`, `set_config(…, true)` first | 4: BEGIN, `set_config`, the query, COMMIT | 0.80–1.03 ms | 1.05–2.41 ms |
-| `withScope` | 7: also the check that the work kept the context, the reset of the scope settings before COMMIT and the connection reset after it (a batch of statements in one round trip) | 1.38–1.77 ms | 1.77–3.53 ms |
-| `withScope`, `transactionPooler: true` | 6, carrying 8 statements: no connection reset (it would land on another client's server connection), but BEGIN and COMMIT each travel with pg-runtime's session probe, which reads `pg_settings`, `pg_depend`, `pg_cursors`, `pg_prepared_statements`, `pg_listening_channels()` and `pg_locks` | 2.27–3.02 ms | 3.05–4.96 ms |
+| by hand: drizzle's `db.transaction`, `set_config(…, true)` first | 4: BEGIN, `set_config`, the query, COMMIT | 0.92–2.13 ms | 2.30–4.78 ms |
+| `withScope` | 7: also deferred constraints with the check that the work kept the context (one message), the reset of the scope settings before COMMIT and the connection reset after it (a batch of statements in one round trip) | 1.62–3.75 ms | 3.89–8.37 ms |
+| `withScope`, `transactionPooler: true` | 6, carrying 9 statements: no connection reset (it would land on another client's server connection), but BEGIN and COMMIT each travel with pg-runtime's session probe, which reads `pg_settings`, `pg_depend`, `pg_cursors`, `pg_prepared_statements`, `pg_listening_channels()` and `pg_locks` | 2.63–5.54 ms | 6.09–10.64 ms |
 
-In every run `withScope` took 1.7 times as long as the transaction by hand and the pooler mode 2.8 to 2.9 times.
+In every run `withScope` took 1.8 times as long as the transaction by hand and the pooler mode 2.6 to 3.0 times; the
+milliseconds follow the load of the machine, the ratios hardly do.
 The pooler mode makes one round trip fewer than the default mode and is still slower: its extra cost is the
 server-side work of the probe, not round trips.
 
@@ -974,7 +1035,12 @@ Order matters: a policy without a context returns zero rows, so the code must se
    scope with its context: after FORCE the owner without a context changes zero rows, silently. List such files in
    `dataMigrations` of the gate.
 
-Rollback: `ALTER TABLE … DISABLE ROW LEVEL SECURITY` (code with `withScope` keeps working).
+Adding `maintenanceRole` later: create the role, put `scopePolicySql(scope, { policies: 'maintenance' })` into a migration,
+and only then deploy the scope with the role in it: without the policy the startup check answers `policy-missing`.
+
+Rollback: first deploy without `assertScopeReady`, or with its error only logged: with RLS off it refuses the start, and
+the next restart would turn the rollback into an outage. Then `ALTER TABLE … DISABLE ROW LEVEL SECURITY`; code with
+`withScope` keeps working. The gate refuses a migration that does this, so run it by hand.
 
 ## Requirements: drizzle-orm 0.45 and 1.0
 

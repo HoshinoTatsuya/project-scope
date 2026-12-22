@@ -4,6 +4,76 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package uses
 [Semantic Versioning](https://semver.org/) (before 1.0 a breaking change bumps the minor version).
 
+## 0.7.0 — 2026-12-22
+
+The result of a full audit of the package. The checks see more: **a database or a migration history that passed before may be
+refused now**, each time with the reason in the text. Run `project-scope check` and the coverage gate before you upgrade in
+production.
+
+### Changed
+
+- `assertScopeReady`, `checkScopeCatalog` and the CLI also refuse: a missing maintenance policy (`policy-missing`, with
+  `maintenanceRole` set) and a maintenance role that bypasses RLS; a cascade that reaches a scope table through a chain of
+  foreign keys or a partition; `SET NULL` and `SET DEFAULT` that change the scope column of a row; owner-rights code reached
+  through a trigger, a view or another function; roles reached by `SET ROLE` and then by inheritance; reading `pg_statistic`.
+- New finding `trigger-in-cascade`: a `BEFORE` row trigger that a foreign key action fires runs as the table owner with FORCE
+  switched off by PostgreSQL. It reads and changes the rows of every scope, and its unfiltered plan stays in the connection.
+- The migration gate also refuses: `CREATE TABLE … AS`, `SELECT … INTO`, `CREATE` and `REFRESH MATERIALIZED VIEW`, `COPY … TO`
+  and `setval` that read a forced scope table, directly or through a view, without a `dataMigrations` entry; the scope setting
+  stored in a role, a database or a routine; `LEAKPROOF`; membership in `pg_read_all_data`; a missing maintenance policy; `SET
+  NULL` and `SET DEFAULT` that clear the scope column; a routine with owner rights that reaches scope data through a trigger or
+  `TRUNCATE … CASCADE`, or reads server files.
+- `defineProjectScope` refuses `maintenanceRole: 'public'` and `'none'`: they are not roles, and `PUBLIC` would open all rows to
+  everyone.
+- `withScope` and `withCrossScope` run deferred constraints and constraint triggers at the end of the work, under the scope
+  (`SET CONSTRAINTS ALL IMMEDIATE`, in the message of the context check). At COMMIT the context is already reset, and such a
+  trigger saw zero rows. Their errors now arrive before COMMIT, and `statementTimeoutMs` applies.
+- A nested `withScope` that starts after the outer work has returned is refused (`TransactionClientMisuseError`); options that
+  are not a plain object, and `localSettings` that are not one, are refused before any query.
+- The migration gate judges policies, views, rules and `SECURITY DEFINER` routines at the end of the history, by the final
+  tables: a policy replaced later is no longer a violation of the old, applied migration. Its message about a routine over a
+  scope table names the routine.
+- `defineProjectScope` and `scopePolicySql` refuse unknown option names: `maintenaceRole` silently removed the maintenance
+  checks.
+- A partition that no role of the session may touch directly is not judged at startup.
+- `evaluateScopeCoverage` applies `minSchemaTables` and `minMigrations` (1 each by default); only the jest gate did.
+- `project-scope check --fail-on-warnings` is exit 11 when the table owners could not be read; it was 0.
+
+### Added
+
+- `scopePolicySql(scope, { policies: 'maintenance' })` and `project-scope policies --maintenance-only`: the policies of a
+  maintenance role that is added to a scope already protected.
+- `checkScopeCatalog({ singleConnection: true })` for one connection through a transaction-mode pooler. `assertScopeReady` does
+  this itself: behind PgBouncer with several server connections it refused a correct database at random.
+- `notScoped` accepts `SECURITY DEFINER` routines and foreign tables. `v` and `public.v` are one name.
+- `pnpm test:pgbouncer` runs a second time with several server connections and other traffic.
+- README: what only the startup check knows, adding a maintenance role later, a rollback that does not stop the next start.
+
+### Fixed
+
+- The migration gate missed: a second table after a comma behind `JOIN … ON` or a subquery; a scope column renamed together with
+  its policy; a view, a rule or a routine created before its table got the scope column; partitions and `INHERITS` children of a
+  table that gets it; a second overload of a routine; `ALTER ROUTINE`; `security_invoker` changed by `ALTER TABLE`; a foreign
+  table; `CREATE TABLE name (columns) AS`; `SET SCHEMA` and `SET "search_path"`; a policy dropped together with its column; a
+  comment ended by a carriage return; names with letters above ASCII, with a database, with a parenthesis or a comma in quotes;
+  drizzle statements without `;` before `--> statement-breakpoint`.
+- A statement about a table, a view, a policy, a rule, a routine or a schema in a wording the gate does not know is a violation,
+  as the README said; it was skipped. So are a `${…}` placeholder outside a string, a psql meta-command and `DROP OWNED`.
+- The migration gate refused correct histories: policies in the form in which the server prints them (pg_dump, drizzle-kit
+  pull); a changed column type; a renamed maintenance role; a key dropped by `DROP CONSTRAINT … CASCADE` or by its generated
+  name; `DROP FUNCTION IF EXISTS` with the argument types spelled differently; a `public.` prefix in the options; the empty
+  `search_path` and `standard_conforming_strings = on` of a pg_dump file, a foreign key dropped with its column or renamed, a
+  view dropped with its table or schema, a role named `replication`, a plain view listed in `notScoped`.
+- The schema gate reads a joined table (drizzle-orm 0.45), an alias and `sql.identifier` as the table they name.
+- The gate said "changes zero rows" about a change of another table that reads a scope table. Such a statement can delete every
+  row of that table, and the text now says so.
+- `withCrossScope` inside a scope work printed the scope value in its error.
+- The CLI: a report longer than the pipe buffer was cut after 3 s when its reader was slow; a signal interrupts a connection
+  attempt at once (it waited up to 10 s); a server that stops answering after the check no longer keeps the verdict from being
+  printed; a closed stdout pipe no longer turns the exit code into 1; host, port, database and user in the reports are those the
+  driver used; a missing password, no `CONNECT` privilege, more TLS errors and an unreadable certificate file stop at once
+  instead of being retried for a minute; a URL with a user, no host and `?host=/socket/dir` is accepted.
+
 ## 0.6.2 — 2026-12-22
 
 ### Changed

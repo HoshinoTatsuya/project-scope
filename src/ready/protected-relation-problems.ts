@@ -9,8 +9,9 @@ import type { ScopeProblem } from '../types/scope-problem.type';
 /**
  * The reasons of a listed table, its partition or child: a table (not a view),
  * the scope column of the declared type and with a deterministic collation, RLS and
- * FORCE, the isolation policy equals the reference, the cross-scope access policy
- * (if any) too and only for its role, there are no other permissive policies for the
+ * FORCE, the isolation policy equals the reference, the cross-scope access policy (when the scope has a
+ * `maintenanceRole`; without it a `withCrossScope` work would see zero rows and "succeed") too and only for its role,
+ * there are no other permissive policies for the
  * session role (except those that open nothing: `USING (false)`,
  * `WITH CHECK (false)`), the session role has no TRUNCATE privilege.
  *
@@ -71,9 +72,7 @@ export function protectedRelationProblems(
     ...(policy.command === '*' ? [] : [`the command ${policy.command}, not ALL`]),
   ];
   const own = policies.find((policy) => policy.name === scope.policyName);
-  if (own === undefined) {
-    add(SCOPE_PROBLEM.policyMissing, `no policy ${scope.policyName}`);
-  } else {
+  if (own !== undefined) {
     const differences = [
       ...shape(own),
       ...(own.applies === true ? [] : ['does not apply to the session role']),
@@ -87,6 +86,24 @@ export function protectedRelationProblems(
     scope.maintenanceRole === null
       ? undefined
       : policies.find((policy) => policy.name === scope.maintenancePolicyName);
+  const missing = [
+    ...(own === undefined ? [scope.policyName] : []),
+    ...(scope.maintenanceRole !== null && maintenance === undefined ? [scope.maintenancePolicyName] : []),
+  ];
+  if (missing.length > 0) {
+    add(
+      SCOPE_PROBLEM.policyMissing,
+      `no policy ${missing.join(', ')}${
+        missing.includes(scope.maintenancePolicyName)
+          ? `: the works of withCrossScope would see zero rows here and report success (${
+              own === undefined
+                ? 'add both with scopePolicySql(scope)'
+                : "add it with scopePolicySql(scope, { policies: 'maintenance' }), CLI: policies --maintenance-only"
+            }, or remove maintenanceRole from the scope)`
+          : ''
+      }`,
+    );
+  }
   if (maintenance !== undefined) {
     const differences = [
       ...shape(maintenance),
