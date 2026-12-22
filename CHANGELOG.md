@@ -8,7 +8,7 @@ All notable changes to this package are documented here. The format follows
 
 ### Documentation
 
-- README: pgrls and rlsgrid in the comparison table; the catalog check is no longer described as something only
+- README: pgrls (run over the databases of `repro/`) and rlsgrid (from its README) in the comparison table; the catalog check is no longer described as something only
   this package has.
 
 ## 0.6.1 — 2026-12-14
