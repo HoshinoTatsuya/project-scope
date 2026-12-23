@@ -54,6 +54,58 @@ describeDb(
       expect(rows[0]).toEqual({ routines: 4, after: true });
     });
 
+    it('a foreign key added after FORCE by the owner is marked valid over rows that violate it; between NO FORCE and FORCE it is refused', async () => {
+      const scope = defineProjectScope({
+        setting: 'app.project_id',
+        column: 'project_id',
+        columnType: SCOPE_COLUMN_TYPE.uuid,
+        tables: ['oracle_docs', 'oracle_notes'],
+      });
+      const created = `
+      CREATE TABLE oracle_docs (id int, project_id uuid NOT NULL, PRIMARY KEY (project_id, id));
+      CREATE TABLE oracle_notes (id int, project_id uuid NOT NULL, doc_id int);
+      INSERT INTO oracle_docs VALUES (1, '11111111-1111-4111-8111-111111111111');
+      INSERT INTO oracle_notes VALUES (1, '22222222-2222-4222-8222-222222222222', 1);
+      ${scopePolicySql(scope)}`;
+      const key =
+        'ALTER TABLE oracle_notes ADD CONSTRAINT oracle_key FOREIGN KEY (project_id, doc_id) REFERENCES oracle_docs';
+      const noForce = ['oracle_notes', 'oracle_docs'].map(
+        (table) => `ALTER TABLE ${table} NO FORCE ROW LEVEL SECURITY;`,
+      );
+      const force = noForce.map((sql) => sql.replace('NO FORCE', 'FORCE'));
+      const later = (sql: string): readonly string[] =>
+        migrationScopeViolations(scope, [
+          { name: '0000_m.sql', sql: created },
+          { name: '0001_m.sql', sql },
+        ]).violations;
+      const keyState = async () => {
+        const { rows } = await run(
+          "SELECT convalidated AS valid FROM pg_constraint WHERE conname = 'oracle_key'",
+        );
+        return rows;
+      };
+      await run(created);
+      const silent = [
+        key,
+        `${key} NOT VALID; ALTER TABLE oracle_notes VALIDATE CONSTRAINT oracle_key`,
+        `ALTER TABLE oracle_notes NO FORCE ROW LEVEL SECURITY, ${key.slice('ALTER TABLE oracle_notes '.length)}, FORCE ROW LEVEL SECURITY`,
+      ];
+      for (const sql of silent) {
+        await run(sql);
+        expect(await keyState()).toEqual([{ valid: true }]);
+        expect(later(sql)).toHaveLength(1);
+        await run('ALTER TABLE oracle_notes DROP CONSTRAINT oracle_key');
+      }
+      const lifted = [...noForce, `${key};`, ...force].join('\n');
+      // One simple query is one transaction: the refusal puts FORCE back too.
+      await expect(run(lifted)).rejects.toMatchObject({ code: '23503' });
+      expect(await keyState()).toEqual([]);
+      expect(later(lifted)).toEqual([]);
+      await database.admin.query('DELETE FROM oracle_notes');
+      await run(lifted);
+      expect(await keyState()).toEqual([{ valid: true }]);
+    });
+
     it('partitions on the server: RENAME and SET SCHEMA keep a partition a partition; DETACH makes it standalone; DROP of the parent takes the partitions away; ALTER TABLE renames a view', async () => {
       await run(`
       CREATE SCHEMA oracle_archive;

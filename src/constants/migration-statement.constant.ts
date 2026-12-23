@@ -34,7 +34,47 @@ export const MIGRATION_STATEMENT = {
   addColumn: new RegExp(`^ADD (?:COLUMN )?(?:IF NOT EXISTS )?(${SQL_NAME_PATTERN.identifier})`, 'i'),
   /** `ADD [CONSTRAINT name] FOREIGN KEY …` — without the word ADD in the group. */
   addConstraint: /^ADD ((?:CONSTRAINT|FOREIGN)\b.*)$/i,
+  /** The names of the constraints of a column or a table that are not foreign keys. */
+  namedConstraint: `\\bCONSTRAINT (${SQL_NAME_PATTERN.identifier}) (?:CHECK|NOT NULL|NULL|UNIQUE|PRIMARY|EXCLUDE|DEFAULT|GENERATED)\\b`,
   dropColumn: new RegExp(`^DROP (?:COLUMN )?(?:IF EXISTS )?(${SQL_NAME_PATTERN.identifier})( CASCADE)?`, 'i'),
+  validateConstraint: new RegExp(`^VALIDATE CONSTRAINT (${SQL_NAME_PATTERN.identifier})$`, 'i'),
+  /** Postgres 18+: a key that was `NOT ENFORCED` is checked against the rows when it becomes enforced. */
+  enforceConstraint: new RegExp(
+    `^ALTER CONSTRAINT (${SQL_NAME_PATTERN.identifier}) (?:.* )?(?<!NOT )ENFORCED\\b`,
+    'i',
+  ),
+  /** A constraint that is added without a look at the existing rows. */
+  unverifiedConstraint: /\bNOT (?:VALID|ENFORCED)\b/i,
+  unenforcedConstraint: /\bNOT ENFORCED\b/i,
+  /** `ALTER CONSTRAINT … NOT ENFORCED`: from here on the rows are not checked. */
+  releaseConstraint: new RegExp(
+    `^ALTER CONSTRAINT (${SQL_NAME_PATTERN.identifier}) (?:.* )?NOT ENFORCED\\b`,
+    'i',
+  ),
+  /** `ALTER COLUMN name TYPE … USING expression`. */
+  columnTypeUsing: new RegExp(
+    `^ALTER (?:COLUMN )?(${SQL_NAME_PATTERN.identifier}) (?:SET DATA )?TYPE .*?\\bUSING ?(.+)$`,
+    'i',
+  ),
+  /** `ALTER COLUMN name SET EXPRESSION AS (…)`: a generated column with new values. */
+  columnExpression: new RegExp(
+    `^ALTER (?:COLUMN )?(${SQL_NAME_PATTERN.identifier}) SET EXPRESSION AS\\b`,
+    'i',
+  ),
+  /** A `DO` block with nothing but `ALTER TABLE` statements and a handler for what exists already. */
+  wrappedKeys:
+    /^DO (\$\w*\$) ?BEGIN (ALTER TABLE .+?) ?EXCEPTION WHEN (?:duplicate_object|others) THEN null ?; ?END ?;? ?\1(?: LANGUAGE plpgsql)?$/i,
+  /** The body of a `DO` block with its quotes; the clause LANGUAGE stands on either side of it. */
+  doBody: /^DO (?:LANGUAGE \S+ )?(.+?)(?: LANGUAGE \S+)?$/i,
+  /** The text of a prepared statement stands elsewhere. */
+  runPrepared: /^(?:EXECUTE\b|CREATE .* AS EXECUTE\b)/i,
+  /** A statement that may change rows or call a routine that does. */
+  runsQuery:
+    /^(?:SELECT|WITH|VALUES|INSERT|UPDATE|DELETE|MERGE|COPY|CALL|PREPARE|REFRESH|CREATE (?:(?:GLOBAL|LOCAL|TEMP|TEMPORARY|UNLOGGED) )*(?:TABLE|MATERIALIZED VIEW) .* AS\b)/i,
+  /** The names after TRUNCATE; the second group: `CASCADE`. */
+  truncate: /^TRUNCATE (?:TABLE )?(.+?)(?: (?:RESTART|CONTINUE) IDENTITY)?(?: (CASCADE|RESTRICT))?$/i,
+  /** `COPY table [(columns)] FROM …`: the rows are written. */
+  copyFrom: new RegExp(`^COPY (${SQL_NAME_PATTERN.qualified}) ?(?:\\([^)]*\\) ?)?FROM\\b`, 'i'),
   renameConstraint: new RegExp(
     `^RENAME CONSTRAINT (${SQL_NAME_PATTERN.identifier}) TO (${SQL_NAME_PATTERN.identifier})$`,
     'i',

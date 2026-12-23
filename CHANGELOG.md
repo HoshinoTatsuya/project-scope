@@ -4,6 +4,33 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package uses
 [Semantic Versioning](https://semver.org/) (before 1.0 a breaking change bumps the minor version).
 
+## 0.8.0 — 2026-12-23
+
+**The migration gate may refuse a history that passed before.** Before you add the file to `dataMigrations`, look for rows
+that violate the key: the README has the query ("Foreign keys on tables that are already protected").
+
+### Changed
+
+- The migration gate refuses a foreign key that the server checks after FORCE on a table that may have rows: `ADD CONSTRAINT …
+  FOREIGN KEY`, `VALIDATE CONSTRAINT`, `ALTER CONSTRAINT … ENFORCED`, a new column with a value, `ATTACH PARTITION`, `DETACH
+  PARTITION` of a referenced table, `ALTER COLUMN … TYPE … USING` with new values, `SET EXPRESSION`. Run by the table owner without a scope
+  context, that check sees no rows and marks the key valid even when rows violate it (PostgreSQL 15 to 19), and neither the
+  catalog nor `assertScopeReady` shows it. A key added between `NO FORCE` and `FORCE` is checked for real and passes; a file
+  run under a role that bypasses RLS goes to `dataMigrations`.
+- What drizzle-kit generates passes when no row can violate the key: a new nullable column with its key, and a key dropped and
+  added again with another `ON DELETE`. So does a key added `NOT VALID` in such a case and validated by a later migration.
+- The migration gate reads a foreign key that older drizzle-kit versions wrapped in `DO $$ BEGIN … EXCEPTION WHEN
+  duplicate_object THEN null; END $$` like a plain `ALTER TABLE`. **An old migration may be refused because of it**: a key to a
+  scope table without the scope column pair was not seen there before.
+- `trigger-in-cascade`: the text says that the cached plan serves later statements only where the session role owns the
+  table, and that since PostgreSQL 18 an `AFTER` trigger fired by a foreign key action runs as the table owner too.
+
+### Documentation
+
+- README: foreign keys on tables that are already protected; `ON DELETE SET NULL (column)`; `SET LOCAL row_security = off` in
+  data migrations that run under `BYPASSRLS`, and `pg_dump` under the table owner; `REVOKE TRUNCATE` for an application role with `GRANT ALL`; indexes
+  that the policy leaves unused (`=` on `numeric` and enums, `LIKE`, `lower()`, `@@`, `@>`); a test that writes a row of another scope.
+
 ## 0.7.0 — 2026-12-22
 
 The result of a full audit of the package. The checks see more: **a database or a migration history that passed before may be

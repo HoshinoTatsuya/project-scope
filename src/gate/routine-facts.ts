@@ -30,7 +30,9 @@ export function routineFacts(
     .replace(/'(?:[^']|'')*'/g, "''");
   const calls = (names: readonly string[]): boolean =>
     new RegExp(`(?<![\\w$])(?:${names.join('|')})(?![\\w$])`, 'i').test(text);
-  const positions = relationPositions(code);
+  // The line ends are gone from the text: an apostrophe of a comment may have paired with a quote and hidden the code between.
+  const commented = /--|\/\*/.test(text) ? relationPositions(text.replaceAll("'", ' ')) : [];
+  const positions = [...relationPositions(code), ...commented];
   return {
     arguments: parenthesizedBody(masked.slice(start - 1))?.body ?? '',
     definer: MIGRATION_STATEMENT.securityDefiner.test(masked),
@@ -39,6 +41,7 @@ export function routineFacts(
       MIGRATION_STATEMENT.dynamicSql.test(text) ||
       calls(QUERY_TEXT_FUNCTIONS) ||
       /\$\{[A-Za-z_][\w.:-]*\}/.test(code),
+    bulk: /\b(?:TRUNCATE|COPY)\b/i.test(code),
     readsFiles: calls(SERVER_FILE_FUNCTIONS),
     names: withPathSchemas(referencedNames(text), searchPathSchemas(text)).filter((other) => other !== name),
     changes: positions.filter(({ changedBy }) => changedBy !== null),

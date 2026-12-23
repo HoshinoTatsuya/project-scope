@@ -8,6 +8,8 @@ export interface RoutineFacts {
   definer: boolean;
   /** The body cannot be read: dynamic SQL, a placeholder of the migration tool or a language other than sql and plpgsql. */
   readonly opaque: boolean;
+  /** Has `TRUNCATE` or `COPY`: which rows they leave is not worked out. */
+  readonly bulk: boolean;
   /** Calls a function that reads server files. */
   readonly readsFiles: boolean;
   /** The names in the text: scope tables, views over them and calls of other routines are looked up among them. */

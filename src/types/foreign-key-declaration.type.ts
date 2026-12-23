@@ -9,4 +9,6 @@ export interface ForeignKeyDeclaration {
   readonly referencedColumns: readonly string[] | null;
   /** The columns `ON DELETE` and `ON UPDATE` set to NULL or to the default. */
   readonly cleared: readonly string[];
+  /** `MATCH FULL`: a row with only some of the columns NULL violates the key. */
+  readonly matchFull: boolean;
 }

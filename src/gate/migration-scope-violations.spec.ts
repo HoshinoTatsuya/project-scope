@@ -391,6 +391,114 @@ describe('migrationScopeViolations', () => {
     ]);
   });
 
+  describe('a foreign key the server checks after FORCE', () => {
+    const DOCS = 'CREATE TABLE docs (id int, project_id uuid NOT NULL, PRIMARY KEY (project_id, id));';
+    const scope = scopeOf(['items', 'docs']);
+    const created = `${CREATE_ITEMS}\nALTER TABLE items ADD COLUMN doc_id int;\n${DOCS}\n${CREATE_PLAIN}\n${scopePolicySql(scope)}`;
+    const key = 'ADD CONSTRAINT doc_fk FOREIGN KEY (project_id, doc_id) REFERENCES docs (project_id, id)';
+    const refusal = (what: string, on = 'items', forced = on): string =>
+      `0001_m.sql: foreign key ${what} on ${on} is checked after FORCE ROW LEVEL SECURITY on ${forced} — run by a role subject to the policies and without a scope context the server sees no rows there, and marks the key valid even when rows violate it; ` +
+      'run the statement between NO FORCE and FORCE ROW LEVEL SECURITY on both tables of the key and their partitions, as separate statements of one transaction, or run the file under a role that bypasses RLS and add it to dataMigrations with a reason';
+    const violations = (sql: string, options: MigrationScopeOptions = {}, first = created) =>
+      check([first, sql], options, scope).violations;
+
+    it.each([
+      ['a table constraint', `ALTER TABLE items ${key};`, 'doc_fk'],
+      [
+        'a key without a name',
+        `ALTER TABLE items ${key.replace('CONSTRAINT doc_fk ', '')};`,
+        '(project_id, doc_id)',
+      ],
+      [
+        'a key to a table outside the scope',
+        'ALTER TABLE items ADD CONSTRAINT p FOREIGN KEY (doc_id) REFERENCES plain;',
+        'p',
+      ],
+      [
+        'a new column with a default',
+        'ALTER TABLE items ADD COLUMN plain_id int DEFAULT 1 REFERENCES plain (id);',
+        '(plain_id)',
+      ],
+      [
+        'VALIDATE after NOT VALID',
+        `ALTER TABLE items ${key} NOT VALID; ALTER TABLE items VALIDATE CONSTRAINT doc_fk;`,
+        'doc_fk',
+      ],
+      [
+        'ENFORCED after NOT ENFORCED',
+        `ALTER TABLE items ${key} NOT ENFORCED; ALTER TABLE items ALTER CONSTRAINT doc_fk ENFORCED;`,
+        'doc_fk',
+      ],
+      [
+        'FORCE put back in the same statement',
+        `ALTER TABLE items NO FORCE ROW LEVEL SECURITY, ${key}, FORCE ROW LEVEL SECURITY;`,
+        'doc_fk',
+      ],
+    ])('%s is a violation, and a dataMigrations entry allows it', (_, sql, name) => {
+      expect(violations(sql)).toEqual([refusal(name)]);
+      expect(violations(sql, { dataMigrations: { '0001_m.sql': REASON } })).toEqual([]);
+    });
+
+    it.each([
+      ['NOT VALID', `ALTER TABLE items ${key} NOT VALID;`],
+      ['NOT ENFORCED', `ALTER TABLE items ${key} NOT ENFORCED;`],
+      [
+        'a key that stops being enforced',
+        `ALTER TABLE items ${key} NOT VALID; ALTER TABLE items ALTER CONSTRAINT doc_fk NOT ENFORCED;`,
+      ],
+      ['a new column without a default', 'ALTER TABLE items ADD COLUMN plain_id int REFERENCES plain (id);'],
+      [
+        'a CHECK constraint',
+        'ALTER TABLE items ADD CONSTRAINT c CHECK (id > 0) NOT VALID; ALTER TABLE items VALIDATE CONSTRAINT c;',
+      ],
+      [
+        'NO FORCE before and FORCE after',
+        `ALTER TABLE items NO FORCE ROW LEVEL SECURITY; ALTER TABLE docs NO FORCE ROW LEVEL SECURITY; ALTER TABLE items ${key}; ALTER TABLE items FORCE ROW LEVEL SECURITY; ALTER TABLE docs FORCE ROW LEVEL SECURITY;`,
+      ],
+      [
+        'a key of a table without FORCE',
+        'ALTER TABLE plain ADD CONSTRAINT s FOREIGN KEY (id) REFERENCES plain (id);',
+      ],
+    ])('%s is not judged', (_, sql) => {
+      expect(violations(sql)).toEqual([]);
+    });
+
+    it('a table of the same migration has no rows to check, unless the migration writes them', () => {
+      const run = (rows: string) =>
+        check([`${created}\n${rows}\nALTER TABLE items ${key};`], {}, scope).violations;
+      const row = "INSERT INTO items (project_id) VALUES ('11111111-1111-4111-8111-111111111111');";
+      const refused = [refusal('doc_fk').replace('0001', '0000')];
+      expect(run('')).toEqual([]);
+      expect(run('INSERT INTO plain (body) VALUES (1);')).toEqual([]);
+      expect(run(row)).toEqual(refused);
+      expect(run('COPY items (project_id) FROM stdin;')).toEqual(refused);
+      // Created conditionally, it may have been there with its rows.
+      expect(
+        check(
+          [
+            `${created.replace('CREATE TABLE "items"', 'CREATE TABLE IF NOT EXISTS "items"').replace('ADD COLUMN doc_id', 'ADD COLUMN IF NOT EXISTS doc_id')}\nALTER TABLE items ${key};`,
+          ],
+          {},
+          scope,
+        ).violations,
+      ).toEqual(refused);
+    });
+
+    it('of a partitioned table the partitions are checked, an attached one too', () => {
+      const parted = (partition: string) =>
+        `${created.replace('CREATE TABLE "items" ("id" serial PRIMARY KEY, "project_id" uuid NOT NULL, "body" text);', 'CREATE TABLE items (id int, project_id uuid NOT NULL) PARTITION BY HASH (project_id);')}\n${partition}`;
+      const protect = scopePolicySql(scopeOf(['part']));
+      const own = parted(`CREATE TABLE part PARTITION OF items DEFAULT;\n${protect}`);
+      expect(violations(`ALTER TABLE items ${key};`, {}, own)).toEqual([refusal('doc_fk', 'items', 'part')]);
+      const apart = parted(
+        `CREATE TABLE part (id int, project_id uuid NOT NULL, doc_id int);\n${protect}\nALTER TABLE items ${key};`,
+      );
+      expect(violations('ALTER TABLE items ATTACH PARTITION part DEFAULT;', {}, apart)).toEqual([
+        refusal('doc_fk', 'items', 'part'),
+      ]);
+    });
+  });
+
   it('a temporary table is not judged; SQL that is not parsed is a violation, not "clean"', () => {
     expect(
       check([`${CREATE_ITEMS}\n${PROTECT}`, 'CREATE TEMP TABLE scratch (project_id uuid);']).violations,

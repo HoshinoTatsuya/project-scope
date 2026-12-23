@@ -42,7 +42,7 @@ Not on drizzle, or not on Node? The same check runs as a command against the dat
 
 ```sh
 # DATABASE_URL: the application role's login without the password; PGPASSWORD from your secret store
-npx @hoshinotatsuya/project-scope@0.7.0 check --config scope.json --sarif-file project-scope.sarif
+npx @hoshinotatsuya/project-scope@0.8.0 check --config scope.json --sarif-file project-scope.sarif
 # exit 0 ready, 10 findings, 11 could not determine, 3 cannot connect, 2 wrong call
 ```
 
@@ -84,7 +84,8 @@ superuser rights that owns the tables (the strictest layout).
    row whatever the policies say, so an isolation suite run as `postgres` proves nothing. The spec shows the
    superuser reading all three rows without a context while the application role reads none, and
    `assertScopeReady` refusing with `superuser` and `bypass-rls` ("under a superuser the isolation is not
-   checked: …" in the same file).
+   checked: …" in the same file). Test writing as well as reading: a hand-written policy with `WITH CHECK (true)` hides
+   other scopes' rows and still lets scope A insert a row of scope B; the insert has to fail with `42501`.
 3. **A policy that returns everything without a context.** `current_setting('app.tenant_id', true)` is `NULL` in a
    fresh session and `''` once a transaction in the session has set it
    ([`isolation.db.spec.ts`](src/context/isolation.db.spec.ts), "an empty text scope does not match …"). A policy
@@ -115,7 +116,15 @@ superuser rights that owns the tables (the strictest layout).
    bypass row security" ([Postgres docs](https://www.postgresql.org/docs/current/ddl-rowsecurity.html)).
    `assertScopeReady` reports `view-not-invoker` (a chain of views is judged as a whole), `materialized-view`, and
    `foreign-key-across-scopes` for a foreign key between scope tables without the scope column pair
-   ([`catalog.db.spec.ts`](src/ready/catalog.db.spec.ts)).
+   ([`catalog.db.spec.ts`](src/ready/catalog.db.spec.ts)). In such a pair name the column that `SET NULL` clears,
+   `ON DELETE SET NULL (document_id)`: without the list it clears the scope column too, and the delete fails on its
+   `NOT NULL` (`23502`).
+6. **A foreign key added after FORCE is not checked against the existing rows.** `ADD CONSTRAINT … FOREIGN KEY`,
+   `VALIDATE CONSTRAINT` and every other command that checks a key read the rows as the role that runs them. The table owner without a scope context sees none, so
+   Postgres marks the key valid even when rows violate it, and the catalog does not show it: `assertScopeReady` answers
+   ready. Add the key before `scopePolicySql`, or lift FORCE around it
+   ([how](#foreign-keys-on-tables-that-are-already-protected)); the migration gate refuses the silent form
+   ([`unchecked-keys.db.spec.ts`](src/gate/unchecked-keys.db.spec.ts) compares it with the server form by form).
 
 The full list of startup checks is the [`assertScopeReady`](#assertscopereadypool-scope--timeoutms-canonicalfrom---promisevoid)
 table below. The [coverage gate](#gate-entries-gate-and-gatejest) finds most of these mistakes in the schema and the
@@ -204,7 +213,7 @@ dependencies), `/drizzle` (drizzle-kit policies), `/gate` (gate functions, loads
 `project-scope`. CommonJS with ESM type declarations; checked with `commonjs`, `node16`, `nodenext` and `bundler`
 resolution.
 
-Only the check (a Prisma, Kysely or non-Node project): `npx @hoshinotatsuya/project-scope@0.7.0 check …` needs no
+Only the check (a Prisma, Kysely or non-Node project): `npx @hoshinotatsuya/project-scope@0.8.0 check …` needs no
 install; for the in-process API `pnpm add @hoshinotatsuya/project-scope pg` is enough. drizzle-orm and pg-runtime
 are optional peers: a package manager no longer warns when a drizzle project forgets pg-runtime, and importing the
 root entry without it fails at load and names it.
@@ -301,6 +310,10 @@ CREATE POLICY "scope_app_project_id_maintenance" ON "documents" AS PERMISSIVE FO
   WITH CHECK (NULLIF(current_setting('app.project_id', true), '') IS NULL); -- only with maintenanceRole
 REVOKE TRUNCATE ON "documents" FROM PUBLIC, CURRENT_USER;
 ```
+
+`REVOKE TRUNCATE` covers `PUBLIC` and the role that runs the migration. Where the application has a role of its own and
+got its rights by `GRANT ALL`, add `REVOKE TRUNCATE ON documents, comments FROM <that role>`: TRUNCATE does not look at the
+policies. The startup check reports `truncate-privilege` until you do.
 
 The maintenance role is a separate login without superuser or BYPASSRLS:
 
@@ -552,7 +565,7 @@ jobs:
           DATABASE_URL: postgres://postgres:ci-only@localhost:5432/postgres
       - name: Check isolation as the application role
         run: >-
-          npx --yes @hoshinotatsuya/project-scope@0.7.0 check
+          npx --yes @hoshinotatsuya/project-scope@0.8.0 check
           --config scope.json
           --json-file project-scope.json
           --sarif-file project-scope.sarif
@@ -573,7 +586,7 @@ jobs:
           path: project-scope.json
 ```
 
-**Without a Node project** (Python, Go, Prisma on another runtime): `npx --yes @hoshinotatsuya/project-scope@0.7.0`
+**Without a Node project** (Python, Go, Prisma on another runtime): `npx --yes @hoshinotatsuya/project-scope@0.8.0`
 needs only Node 24 (`actions/setup-node`); it installs the package and `pg`, nothing of drizzle (the consumer
 matrix runs the bin with only `pg` next to it; without `pg`, `check` is exit 2 naming it, and `policies` runs). In
 a Node project with the package installed:
@@ -805,6 +818,23 @@ What it enforces:
   reports no error**. A change of another table is not harmless then: in `DELETE FROM files WHERE id NOT IN (SELECT
   file_id FROM items)` the list is empty, and every file is deleted. The reason says how the file runs instead (under a
   role with `BYPASSRLS`, or with the context of each scope);
+- no foreign key that the server checks after FORCE on a table that may have rows, without a `dataMigrations` entry: the
+  check sees no rows and the key is marked valid whatever they hold. That is `ADD CONSTRAINT`, `VALIDATE CONSTRAINT`,
+  `ALTER CONSTRAINT … ENFORCED`, a new column with a value (`DEFAULT`, `serial`, `GENERATED ALWAYS AS (…)`), `ATTACH
+  PARTITION`, `DETACH PARTITION` of a referenced table, `ALTER COLUMN … TYPE … USING` that computes new values of a key's
+  column, and `SET EXPRESSION`. `VALIDATE` of a constraint whose declaration the gate has not seen is a violation too;
+  - not judged, because no row can violate the key: a table or a nullable column that the same migration added and did not
+    write to; a key dropped and added again in one migration with another `ON DELETE` (what drizzle-kit generates); a key
+    added `NOT VALID` in one of these cases and validated by a later migration; a plain cast in `USING`;
+  - a key between `NO FORCE` and `FORCE` is checked for real and passes;
+  - a key wrapped in `DO $$ BEGIN ALTER TABLE …; EXCEPTION WHEN duplicate_object THEN null; END $$`, as older drizzle-kit
+    versions wrote it, is read like a plain `ALTER TABLE`. Of other `DO` blocks and of the routines a migration runs the
+    gate reads only which rows they may change;
+  - not seen: a cast that loses precision (`numeric` to `integer`); a new column whose type is a domain with a default; a
+    column that an `INHERITS` child already had when its parent got one of the same name; an identity column declared
+    together with its key (`GENERATED … AS IDENTITY REFERENCES …`): PostgreSQL does not check that key under any role, so
+    add the key in a separate statement. Look for violations
+    [by hand](#foreign-keys-on-tables-that-are-already-protected);
 - a policy is compared with the one the package builds, also in the form in which the server prints it (pg_dump,
   drizzle-kit pull), and as the history leaves it: a policy replaced later is not judged, because applied migrations
   cannot be edited;
@@ -826,8 +856,8 @@ name for that column (`member_of`), and access rules of its own.
 #### What only the startup check knows
 
 The gate reads the text of migrations. It is there to catch a mistake, not an intent: SQL can be written so that a text
-check misses it, and `DO $$…$$` bodies and dynamic SQL are not read at all. The barrier is the startup check, which reads
-the catalog of the real database. The gate says nothing about:
+check misses it, and nothing in a `DO $$…$$` body or in dynamic SQL is judged, except for a foreign key wrapped by
+drizzle-kit. The barrier is the startup check, which reads the catalog of the real database. The gate says nothing about:
 
 - privileges: `GRANT TRUNCATE` or `GRANT ALL` on a scope table, `SELECT` on `pg_statistic`, who owns the tables;
 - a cascade from a shared table to a scope table, and triggers that a foreign key action fires: both depend on
@@ -861,8 +891,10 @@ Guaranteed (each checked against a real server):
   sees it; session-level leftovers of the work are reset before COMMIT;
 - the table owner does not bypass the policies (FORCE), TRUNCATE is revoked. PostgreSQL has one exception: inside a
   foreign key action (`ON DELETE CASCADE` and the like) it switches FORCE off, and a `BEFORE` row trigger fired there reads
-  and changes the rows of every scope. Its unfiltered plan then stays in the connection and serves later direct statements
-  too, until the connection is closed. The startup check refuses such a trigger (`trigger-in-cascade`); make it `AFTER`;
+  and changes the rows of every scope. Where the application role owns the tables, its unfiltered plan then stays in the
+  connection and serves later direct statements too, until the connection is closed. The startup check refuses such a
+  trigger (`trigger-in-cascade`); make it `AFTER`. Since PostgreSQL 18 an `AFTER` trigger fired by a foreign key action
+  runs as the table owner as well, with FORCE on: the owner must not bypass RLS;
 - the maintenance role sees all scopes only without a context, and only it does;
 - deferred constraint triggers of the work run under its scope, not after it.
 
@@ -900,7 +932,11 @@ Not provided — by design:
 - **FORCE applies to your data migrations too**: after `scopePolicySql`, an `UPDATE`, `DELETE` or backfill run by
   the table owner (or any role subject to the policies) without a scope context touches zero rows and reports no
   error, and a statement that only reads the table finds it empty. Run data migrations under a role with `BYPASSRLS` (or
-  per scope with its context) and check the row counts; the gate flags such statements until the file is listed in `dataMigrations` with a reason;
+  per scope with its context) and check the row counts; the gate flags such statements until the file is listed in `dataMigrations` with a reason.
+  Start a file meant for the `BYPASSRLS` role with `SET LOCAL row_security = off`: it bypasses nothing, but a role subject
+  to the policies then gets an error (`42501`) instead of zero rows, with a scope context as well, so leave it out of a file
+  that runs per scope. `pg_dump` sets the same, so under the table owner it stops with that error:
+  make backups under a role with `BYPASSRLS`;
 - behind PgBouncer in transaction mode temporary tables of the work must be `ON COMMIT DROP` (pg-runtime refuses
   other forms before sending);
 - your own `app.*` settings set with `SET` on connect are not restored after a scope transaction — set them in the
@@ -1018,12 +1054,21 @@ with its default timing reads the clock twice per row in every node, so it shows
 times its cost: earlier versions of this table, measured that way, said 0.09 ms for the page. Without an index on the scope
 column every query would scan the whole table: the index (or a composite index led by the column) is mandatory.
 
+**Other indexes under the policy.** The policy has to filter a row before your condition sees it, unless the function
+behind the condition is marked `LEAKPROOF`. `=` and `<` on integers, `text`, `uuid`, `boolean`, dates and timestamps are;
+`=` and `<` on `numeric`, enums, arrays and `jsonb`, `LIKE`, `lower(email) = …`, `@@` of full-text search and `@>` on `jsonb`
+are not. Such a condition is not used as an index condition: Postgres reads
+all rows of the scope and filters them, and for a scope that holds most of the table that is a full scan. Look at the plan
+of such queries under the application role, with a context set
+([`policy-indexes.db.spec.ts`](src/policy/policy-indexes.db.spec.ts)).
+
 ## Adopting existing tables
 
 Order matters: a policy without a context returns zero rows, so the code must set the context before RLS is on.
 
 1. Add the scope column, backfill, `SET NOT NULL`, `CREATE INDEX CONCURRENTLY` on it; move cross-table foreign keys
-   to scope column pairs.
+   to scope column pairs now, before FORCE: afterwards the server
+   [does not check them](#foreign-keys-on-tables-that-are-already-protected) against the existing rows.
 2. Wrap all access in `withScope` (harmless before RLS), maintenance jobs in `withCrossScope` under the new role.
 3. Migration: `scopePolicySql(scope)` for these tables (with `lock_timeout` and retry); list them in
    `adoptedLater` of the gate with a reason.
@@ -1034,6 +1079,38 @@ Order matters: a policy without a context returns zero rows, so the code must se
 5. Later data migrations on these tables (backfills, `UPDATE`, `DELETE`) run under a role with `BYPASSRLS` or per
    scope with its context: after FORCE the owner without a context changes zero rows, silently. List such files in
    `dataMigrations` of the gate.
+
+### Foreign keys on tables that are already protected
+
+Run by the table owner after FORCE, `ADD CONSTRAINT … FOREIGN KEY` sees no rows and reports success. Lift FORCE on both
+tables for the time of the check. The statements must be one transaction: leave `BEGIN` and `COMMIT` out when your migrator
+already runs the file in one (drizzle does), or its transaction ends at your `COMMIT`:
+
+```sql
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+ALTER TABLE comments NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE documents NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE comments ADD CONSTRAINT comments_document_fk
+  FOREIGN KEY (project_id, document_id) REFERENCES documents (project_id, id);
+ALTER TABLE comments FORCE ROW LEVEL SECURITY;
+ALTER TABLE documents FORCE ROW LEVEL SECURITY;
+COMMIT;
+```
+
+These have to be separate statements: in one `ALTER TABLE` the server checks the rows after all its actions, with FORCE back
+on. `NO FORCE` holds an exclusive lock until COMMIT, so no other session reads the tables without the protection, and none
+reads them at all: on a large table run the key alone under a role with `BYPASSRLS` that is a member of the table owner, and
+list the file in `dataMigrations`. A partitioned table needs `NO FORCE` on its partitions, not only on the parent.
+
+A key that was added after FORCE earlier is marked valid and may not be. Look for its violations under a role that sees
+all rows (a superuser or `BYPASSRLS`); `VALIDATE CONSTRAINT` does nothing for a key that is already marked valid:
+
+```sql
+SELECT c.* FROM comments c
+WHERE c.document_id IS NOT NULL
+  AND NOT EXISTS (SELECT FROM documents d WHERE (d.project_id, d.id) = (c.project_id, c.document_id));
+```
 
 Adding `maintenanceRole` later: create the role, put `scopePolicySql(scope, { policies: 'maintenance' })` into a migration,
 and only then deploy the scope with the role in it: without the policy the startup check answers `policy-missing`.

@@ -19,6 +19,7 @@ export function foreignKeyDeclaration(table: string, element: string): ForeignKe
     [...element.slice(key.index).matchAll(new RegExp(MIGRATION_STATEMENT.clearingAction, 'gi'))].flatMap(
       (action) => (action[1] === undefined ? [...columns] : namesOf(action[1])),
     );
+  const matchFull = /\bMATCH FULL\b/i.test(element);
   const tableKey = MIGRATION_STATEMENT.tableForeignKey.exec(element);
   if (tableKey !== null) {
     const columns = namesOf(tableKey[2] ?? '');
@@ -29,6 +30,7 @@ export function foreignKeyDeclaration(table: string, element: string): ForeignKe
       references: sqlObjectName(tableKey[3] ?? ''),
       referencedColumns: tableKey[4] === undefined ? null : namesOf(tableKey[4]),
       cleared: cleared(tableKey, columns),
+      matchFull,
     };
   }
   if (MIGRATION_STATEMENT.tableConstraint.test(element)) {
@@ -49,5 +51,6 @@ export function foreignKeyDeclaration(table: string, element: string): ForeignKe
     references: sqlObjectName(columnKey[2] ?? ''),
     referencedColumns: columnKey[3] === undefined ? null : namesOf(columnKey[3]),
     cleared: cleared(columnKey, columns),
+    matchFull,
   };
 }

@@ -20,8 +20,9 @@ export interface MigrationScopeOptions {
    * SECURITY: an `UPDATE`, `DELETE` or `MERGE` on it, and whatever keeps the result of reading it, directly or through
    * a view (a change of another table, `CREATE TABLE … AS`, `SELECT … INTO`, `CREATE` or `REFRESH MATERIALIZED VIEW`,
    * `COPY … TO`, `setval`). Run by a role that is subject to the policies and without a scope context, such a statement
-   * changes or reads zero rows and reports no error. The reason says how the file runs instead (a role with BYPASSRLS, the context set per
-   * scope). An entry that was not needed is a violation.
+   * changes or reads zero rows and reports no error. The same goes for a statement that makes the server check a foreign
+   * key against rows of such a table: it sees none of them and marks the key valid. The reason says how the file runs
+   * instead (a role with BYPASSRLS, the context set per scope). An entry that was not needed is a violation.
    */
   readonly dataMigrations?: Readonly<Record<string, string>>;
 }

@@ -286,12 +286,19 @@ describe('migrationScopeViolations: protection bypasses', () => {
         children(''),
         'ALTER TABLE "children" ADD CONSTRAINT "children_parent_fk" FOREIGN KEY ("parent_id") REFERENCES "public"."parents"("id") ON DELETE cascade;',
       ]),
-    ).toHaveLength(1);
+    ).toEqual([
+      expect.stringContaining('foreign key children_parent_fk on children is checked after FORCE'),
+      expect.stringContaining('children_parent_fk children → parents without a pair of project_id columns'),
+    ]);
     expect(
       run([
         parents,
         children(' REFERENCES parents (id)'),
-        'ALTER TABLE children DROP CONSTRAINT children_parent_id_fkey, ADD FOREIGN KEY (project_id, parent_id) REFERENCES parents (project_id, id);',
+        `ALTER TABLE children NO FORCE ROW LEVEL SECURITY;
+         ALTER TABLE parents NO FORCE ROW LEVEL SECURITY;
+         ALTER TABLE children DROP CONSTRAINT children_parent_id_fkey, ADD FOREIGN KEY (project_id, parent_id) REFERENCES parents (project_id, id);
+         ALTER TABLE children FORCE ROW LEVEL SECURITY;
+         ALTER TABLE parents FORCE ROW LEVEL SECURITY;`,
       ]),
     ).toEqual([]);
     expect(
@@ -305,6 +312,32 @@ describe('migrationScopeViolations: protection bypasses', () => {
     expect(
       run([parents, children(''), 'ALTER TABLE children ADD COLUMN other_id int REFERENCES parents (id);']),
     ).toHaveLength(1);
+  });
+
+  it('a foreign key wrapped in DO by older drizzle-kit versions is read: a wrong one is a violation until a later migration drops it', () => {
+    const scope = scopeOf(['parents', 'children']);
+    const wrapped = (key: string) =>
+      `DO $$ BEGIN\n ALTER TABLE "children" ADD CONSTRAINT "children_parent_fk" ${key} ON DELETE cascade ON UPDATE no action;\nEXCEPTION\n WHEN duplicate_object THEN null;\nEND $$;`;
+    const history = (key: string) => [
+      `CREATE TABLE IF NOT EXISTS "parents" (id serial PRIMARY KEY, project_id uuid NOT NULL, UNIQUE (project_id, id));
+       CREATE TABLE IF NOT EXISTS "children" (id serial PRIMARY KEY, project_id uuid NOT NULL, parent_id int NOT NULL);
+       --> statement-breakpoint
+       ${wrapped(key)}
+       ${scopePolicySql(scope)}`,
+    ];
+    const run = (migrations: string[]) =>
+      migrationScopeViolations(
+        scope,
+        migrations.map((sql, index) => ({ name: `000${index}_m.sql`, sql })),
+      ).violations;
+    const wrong = history('FOREIGN KEY ("parent_id") REFERENCES "public"."parents"("id")');
+    expect(run(wrong)).toEqual([
+      expect.stringContaining('children_parent_fk children → parents without a pair of project_id columns'),
+    ]);
+    expect(run([...wrong, 'ALTER TABLE children DROP CONSTRAINT children_parent_fk;'])).toEqual([]);
+    expect(
+      run(history('FOREIGN KEY ("project_id","parent_id") REFERENCES "public"."parents"("project_id","id")')),
+    ).toEqual([]);
   });
 
   it('the scope column is renamed or dropped — the table is no longer protected by this scope: a violation for a listed table', () => {

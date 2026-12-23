@@ -38,7 +38,7 @@ export async function ownerRightsProblems(
     if (facts.cascade !== null) {
       add(
         SCOPE_PROBLEM.triggerInCascade,
-        `the trigger function ${facts.name}: a foreign key action runs it (${facts.cascade.chain}), as the table owner and with FORCE off; ${definerCauseText(facts.cascade.cause)}. The plan it caches there also serves later direct statements of the same connection — make it an AFTER trigger, or take the scope data out of its body`,
+        `the trigger function ${facts.name}: a foreign key action runs it (${facts.cascade.chain}), as the table owner and with FORCE off; ${definerCauseText(facts.cascade.cause)}. Where the session role owns the table, the plan cached there also serves its later direct statements on the same connection — make it an AFTER trigger (since Postgres 18 such a trigger runs as the table owner after a foreign key action too: the owner must not bypass RLS), or take the scope data out of its body`,
       );
     }
     if (facts.sets_scope) {
